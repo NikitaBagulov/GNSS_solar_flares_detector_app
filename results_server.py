@@ -71,6 +71,9 @@ UI_TRANSLATIONS = {
     "GOES X-ray": "Рентгеновские данные GOES",
     "SOHO SEM": "Данные SOHO SEM",
     "Processing status": "Состояние обработки",
+    "Derivative indices": "Индексы по производной",
+    "Original + derivative + solar flux": "Обычный индекс + производный + солнечные потоки",
+    "Fixed 2° cells; field derivative, not individual GNSS tracks. Units: TECu/min. ROTI excluded.": "Ячейки 2°; производная поля, не отдельных GNSS-лучей. Единицы: TECu/мин. Без ROTI.",
     "Product": "Продукт",
     "Map": "Карта",
     "Index": "Индекс",
@@ -395,7 +398,7 @@ def newest_mtime(path: Path) -> float:
 def is_event_dir(path: Path) -> bool:
     if not path.is_dir():
         return False
-    if path.name in {"maps", "indices", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
+    if path.name in {"maps", "indices", "indices_derivative", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
         return False
     names = {child.name for child in path.iterdir()} if path.exists() else set()
     return bool(names & {"maps", "indices", "graphs", "goes_xray", "soho_sem"})
@@ -430,6 +433,10 @@ def scan_event(root: Path, path: Path) -> dict:
     }
     maps = {product: (maps_dir / f"map_{product}.h5").exists() for product in PRODUCTS}
     indices = {product: (indices_dir / f"indices_{product}.csv").exists() for product in PRODUCTS}
+    derivatives = {
+        product: (path / "indices_derivative" / f"indices_derivative_{product}.csv").is_file()
+        for product in PRODUCTS if product != "roti"
+    }
     preview = first_png(graphs_dir)
     size = dir_size(path)
     complete_checks = [
@@ -451,6 +458,9 @@ def scan_event(root: Path, path: Path) -> dict:
         "maps_total": len(PRODUCTS),
         "indices_ready": sum(indices.values()),
         "indices_total": len(PRODUCTS),
+        "derivatives_ready": sum(derivatives.values()),
+        "derivatives_total": len(derivatives),
+        "derivatives": derivatives,
         "graphs_count": count_files(graphs_dir, "*.png"),
         "combined_count": count_files(graphs_dir / "combined", "*.png"),
         "sources": source_status,
@@ -855,6 +865,7 @@ def render_dashboard(root: Path) -> bytes:
               <td><div class="progress-list">
                 <span class="badge {'ok' if event['maps_ready'] == event['maps_total'] else 'warn'}">Maps {event['maps_ready']}/{event['maps_total']}</span>
                 <span class="badge {'ok' if event['indices_ready'] == event['indices_total'] else 'warn'}">Indices {event['indices_ready']}/{event['indices_total']}</span>
+                <span class="badge {'ok' if event['derivatives_ready'] == event['derivatives_total'] else 'warn'}"><span>Derivative indices</span> {event['derivatives_ready']}/{event['derivatives_total']}</span>
                 <span class="badge {'ok' if event['graphs_count'] else 'bad'}">Graphs {event['graphs_count']}</span>
               </div></td>
               <td><div class="progress-list source-list">
@@ -1122,6 +1133,15 @@ def render_event_page(root: Path, path: Path) -> bytes:
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}
       </nav>
+    </section>
+    <section class="panel processing-panel">
+      <div class="section-heading"><h2>Derivative indices</h2>
+        <span class="badge {'ok' if event['derivatives_ready'] == event['derivatives_total'] else 'warn'}">{event['derivatives_ready']}/{event['derivatives_total']}</span></div>
+      <p class="muted">Fixed 2° cells; field derivative, not individual GNSS tracks. Units: TECu/min. ROTI excluded.</p>
+      <div class="table-wrap"><table><thead><tr><th>Product</th><th>Index</th></tr></thead><tbody>
+        {''.join(f'<tr><td>{product}</td><td><span class="badge {"ok" if ready else "bad"}">{"Ready" if ready else "Missing"}</span></td></tr>' for product, ready in event['derivatives'].items())}
+      </tbody></table></div>
+      {'<a class="button" href="indices_derivative/">Derivative indices</a>' if (path / 'indices_derivative').is_dir() else ''}
     </section>
     <details class="files-disclosure">
       <summary>Browse files <span class="muted">({len(entries)} items)</span></summary>

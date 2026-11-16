@@ -49,6 +49,7 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
             <option value="response">Ionospheric response · map + index + flux</option>
             <option value="comparison">Map comparison · two products</option>
             <option value="timeline">Time series · stacked panels</option>
+            <option value="derivative">Original + derivative + solar flux</option>
             <option value="custom">Custom layout</option>
            </select></label>
            <p class="studio-note" id="templateHint">Choose a template, then drag, resize or edit panels to customize it.</p>
@@ -143,8 +144,15 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
        const maps = Object.keys(series).filter(key => key.startsWith('map:') && (epochs[key] || []).length);
        const mapPair = maps.flatMap((left, i) => maps.slice(i + 1).map(right => [left, right]))
          .find(pair => (epochs[pair[0]] || []).some(time => (epochs[pair[1]] || []).includes(time)));
-       const timelineKeys = ['goes', 'soho', indexKey].filter(key => key && key in series);
-       const templates = {
+        const timelineKeys = ['goes', 'soho', indexKey].filter(key => key && key in series);
+        const derivativeKey = Object.keys(series).find(key =>
+          key.startsWith('derivative_') && key.slice('derivative_'.length) in series);
+        const derivativeKeys = derivativeKey ?
+          [derivativeKey.slice('derivative_'.length), derivativeKey, 'goes', 'soho'].filter(key => key in series) : [];
+        const templates = {
+          derivative: derivativeKeys.length >= 2 ? derivativeKeys.map((key, i) =>
+            [key, .02, .015 + i * (.97 / derivativeKeys.length),
+             .96, .97 / derivativeKeys.length - .025]) : null,
          overview: has('map:roti', 'sun', 'goes', 'soho') && (epochs['map:roti'] || []).length ? [
             ['map:roti', .005, .005, .59, .46], ['sun', .63, .005, .36, .46],
             ['goes', .01, .485, .98, .24], ['soho', .01, .75, .98, .24]] : null,
@@ -268,9 +276,17 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
          render();
        };
        document.getElementById('plotCanvas').dataset.style = style.value;
-      for (const [key, label] of Object.entries(series)) {
-        const option = document.createElement('option'); option.value = key; option.textContent = label; select.append(option);
-      }
+       const groups = {};
+       for (const [key, label] of Object.entries(series)) {
+         const groupLabel = key.startsWith('derivative_') ? 'Derivative indices · TECu/min' :
+           (key.includes(':') && !key.startsWith('map:') ? 'Original indices' : 'Maps and solar measurements');
+         if (!groups[groupLabel]) {
+           const group = document.createElement('optgroup'); group.label = groupLabel;
+           groups[groupLabel] = group; select.append(group);
+         }
+         const option = document.createElement('option'); option.value = key; option.textContent = label;
+         groups[groupLabel].append(option);
+       }
       function syncSettings() {
          const panel = panels.find(item => item.id === selected);
          document.getElementById('panelSettings').hidden = !panel;
@@ -349,8 +365,7 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
                units.textContent = panel.series === 'goes' || panel.series === 'soho' ?
                  (fluxMode.value === 'relative' ? 'Flux change (%)' :
                    panel.series === 'goes' ? 'Flux (W m⁻²)' : 'EUV (photons cm⁻² s⁻¹)') :
-                 (column === 'day_night_index' ? 'Day/night index (unitless)' :
-                   `${column?.replace('_index', '').toUpperCase()} (${panel.series.startsWith('roti:') ? 'TECu/min' : 'TECu'})`);
+                  `${column === 'day_night_index' ? 'Day/night contrast' : column?.replace('_index', '').toUpperCase()} (${panel.series.startsWith('roti:') || panel.series.startsWith('derivative_') ? 'TECu/min' : 'TECu'})`;
                xLabel.textContent = 'Time (UTC)'; ticks.textContent = previewTicks();
              if (location.start && location.end) {
                const start = Date.parse(location.start), end = Date.parse(location.end);

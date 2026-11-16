@@ -29,6 +29,18 @@ for product in PRODUCTS:
     for column in INDEX_COLUMNS:
         SERIES[f"{product}:{column}"] = f"{column.replace('_index', '').upper()} · {product.upper().replace('DTEC', 'dTEC')}"
     SERIES[f"map:{product}"] = f"{product.upper().replace('DTEC', 'dTEC')} map"
+    if product != "roti":
+        PRODUCT_UNITS[f"derivative_{product}"] = "TECu/min"
+        for column in INDEX_COLUMNS:
+            SERIES[f"derivative_{product}:{column}"] = (
+                f"{column.replace('_index', '').upper()} · d({product})/dt · TECu/min"
+            )
+
+
+def index_csv_path(event: Path, product: str) -> Path:
+    if product.startswith("derivative_"):
+        return event / "indices_derivative" / f"indices_{product}.csv"
+    return event / "indices" / f"indices_{product}.csv"
 
 PLOT_LOCK = threading.Lock()
 TTL_SECONDS = 3 * 24 * 60 * 60
@@ -60,7 +72,7 @@ def event_series(event: Path) -> dict[str, str]:
         elif key.startswith("map:"):
             path = event / "maps" / f"map_{key[4:]}.h5"
         else:
-            path = event / "indices" / f"indices_{key.split(':', 1)[0]}.csv"
+            path = index_csv_path(event, key.split(':', 1)[0])
         if path.is_file():
             if ":" in key and not key.startswith("map:"):
                 try:
@@ -289,6 +301,9 @@ def figure_caption(event: Path, request: dict) -> str:
     names = [SERIES[panel["series"]] for panel in request["panels"]]
     description = "; ".join(f"({chr(65 + i)}) {name}" for i, name in enumerate(names))
     parts = [f"{metadata['date']} {metadata['class']} solar flare: {description}."]
+    if any(panel["series"].startswith("derivative_") for panel in request["panels"]):
+        parts.append("Derivative indices use central differences of dTEC means in fixed 2° cells "
+                     "(TECu/min), not individual GNSS-track derivatives.")
     if metadata.get("peak"):
         parts.append(f"Flare peak at {datetime.fromisoformat(metadata['peak']):%H:%M} UTC.")
     if metadata.get("start") and metadata.get("end"):
@@ -455,7 +470,7 @@ def render_plot(event: Path, request: dict, *, dpi: int = 300) -> bytes:
                         if not path.is_file(): path = event / "soho_sem.csv"
                     else:
                         product, column = key.split(":", 1)
-                        path = event / "indices" / f"indices_{product}.csv"
+                        path = index_csv_path(event, product)
                         data_columns = (column,)
                     measurements = _read_csv_channels(path, data_columns)
                     if data_columns[-1] not in measurements:

@@ -47,6 +47,36 @@ def test_plot_renders_selected_panels_and_validates_inputs(event):
         validate_request(event, {"panels": [{"series": "goes"}]})
 
 
+def test_derivative_series_render_and_status(event):
+    from plot_requests import event_series, PRODUCT_UNITS
+    from results_server import scan_event, render_event_page
+
+    before = scan_event(event.parent.parent, event)
+    folder = event / "indices_derivative"
+    folder.mkdir()
+    (folder / "indices_derivative_dtec_2_10.csv").write_text(
+        "time,n_cells,day_night_index,gsflai_index,isfai_index\n"
+        "2025-11-11T01:00:00Z,100,-0.5,-0.2,-0.1\n"
+        "2025-11-11T01:01:00Z,100,0.8,0.3,0.2\n"
+    )
+    key = "derivative_dtec_2_10:gsflai_index"
+    assert key in event_series(event)
+    assert not any(key.startswith("derivative_roti") for key in SERIES)
+    assert PRODUCT_UNITS["derivative_dtec_2_10"] == "TECu/min"
+    after = scan_event(event.parent.parent, event)
+    assert after["derivatives_ready"] == 1
+    assert after["derivatives_total"] == 3
+    assert before["complete"] == after["complete"]
+    assert b"Derivative indices" in render_event_page(event.parent.parent, event)
+    request = {"panels": [{"series": key}, {"series": "roti:gsflai_index"},
+                          {"series": "goes"}], "email": "person@example.org"}
+    assert render_plot(event, request).startswith(b"\x89PNG")
+    assert "fixed 2° cells" in figure_caption(event, request)
+    with pytest.raises(ValueError, match="Unknown"):
+        validate_request(event, {"panels": [{"series": "derivative_roti:gsflai_index"}],
+                                 "email": "person@example.org"})
+
+
 def test_freeform_panels_render_at_canvas_aspect_ratio_and_validate_bounds(event):
     request = {"layout": "free", "email": "person@example.org", "panels": [
         {"series": "goes", "color": "#d1495b", "rect": {"x": .04, "y": .04, "w": .66, "h": .3}},

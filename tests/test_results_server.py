@@ -287,7 +287,8 @@ def test_plot_templates_fit_and_require_available_data():
     evaluate = "const has =" + definitions + "process.stdout.write(JSON.stringify(templates));"
     cases = [
         ({key: key for key in ("sun", "goes", "soho", "map:roti", "map:dtec_2_10",
-                                 "roti:isfai_index")},
+                                 "roti:isfai_index", "dtec_2_10:isfai_index",
+                                 "derivative_dtec_2_10:isfai_index")},
          {"map:roti": ["2025-11-11 01:00:00", "2025-11-11 01:05:00"],
           "map:dtec_2_10": ["2025-11-11 01:05:00"]}),
         ({"sun": "Solar disk", "goes": "GOES"}, {}),
