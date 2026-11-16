@@ -240,6 +240,7 @@ def run_orchestration(
 
     if mode == "queue":
         from pipeline.dispatcher import QueueDispatcher
+        from pipeline.derivative_worker import start_worker
 
         queue_db_path = config.queue_db_path or config.data_download_path / "pipeline_queue.sqlite3"
         dispatcher = QueueDispatcher(queue_db_path, config)
@@ -252,11 +253,16 @@ def run_orchestration(
         signal.signal(signal.SIGINT, _queue_signal)
         signal.signal(signal.SIGTERM, _queue_signal)
         logger.info("Starting queue worker; queued jobs are processed before discovery")
-        dispatcher.run(
-            stop_event,
-            poll_seconds=min(5, poll_interval_seconds),
-            discovery_interval_seconds=poll_interval_seconds,
-        )
+        derivative_thread = start_worker(stop_event, config.data_download_path)
+        try:
+            dispatcher.run(
+                stop_event,
+                poll_seconds=min(5, poll_interval_seconds),
+                discovery_interval_seconds=poll_interval_seconds,
+            )
+        finally:
+            stop_event.set()
+            derivative_thread.join(timeout=30)
         return
 
     def _handle_signal(signum: int, _frame: object) -> None:

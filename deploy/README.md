@@ -120,3 +120,57 @@ sudo journalctl -u gnss-worker.service -f
 The existing `once` and `service` modes remain available for controlled manual
 runs. Queue workers should be kept to one process initially because the legacy
 JSON state and plotting libraries are not fully process-independent.
+
+## Additional dTEC derivative indices (automatic catalog backfill)
+
+After deploying this version, the existing `gnss-worker.service` starts an
+independent background worker in queue mode. No new systemd unit or CLI flags
+are required. It scans **all classes and dates** under `results/` immediately
+and every 30 minutes, including legacy flat event directories. Existing maps
+for `dtec_2_10`, `dtec_10_20`, and `dtec_20_60` are queued separately.
+ROTI is never queued or calculated by this additional worker.
+
+The derivative worker does not change the existing download/preprocessing/index
+queue, `state.json`, ordinary index CSVs, or original maps. Its durable queue is
+`data/derivative_indices.sqlite3` (under `--data_download_path` if overridden).
+Processing is serial within this additional worker, with at most three attempts
+per source revision. A file lock prevents duplicate derivative workers.
+After a restart unfinished work is recovered; valid completed products are
+skipped. Changed source size/mtime queues a new revision, and missing/corrupt
+outputs of successful jobs are repaired on the next scan.
+
+Outputs live alongside ordinary `indices/`, in:
+
+```text
+results/<class>/<event>/indices_derivative/
+  indices_derivative_dtec_2_10.csv
+  indices_derivative_dtec_2_10.json
+  indices_derivative_dtec_10_20.csv
+  indices_derivative_dtec_10_20.json
+  indices_derivative_dtec_20_60.csv
+  indices_derivative_dtec_20_60.json
+```
+
+CSV columns: `time`, `n_cells`, `day_night_index`, `gsflai_index`, `isfai_index`.
+All three index values are in **TECu/min**. JSON records method/version,
+source fingerprint and row count. Files are published through temporary files;
+the worker holds only three gridded epochs in memory.
+
+Method matches the pilot: mean dTEC in fixed 2° × 2° cells, signed central
+difference at a 30-second cadence, equal weight per valid cell at cell centers.
+Require finite values in all three epochs; do not interpolate or bridge gaps.
+First/last epochs have no derivative. This is an Eulerian **field** derivative,
+not a GNSS-track derivative; changing observations within cells can contribute
+artifacts. It does not replace the original point-based approach.
+
+Only available maps are processed. Missing maps are not downloaded by this
+backfill; maps arriving later are picked up on the next scan. Failed jobs
+remain visible in SQLite rather than silently counting as completed.
+
+```bash
+sudo journalctl -u gnss-worker.service -f
+sqlite3 data/derivative_indices.sqlite3 \
+  'select status, count(*) from jobs group by status;'
+sqlite3 data/derivative_indices.sqlite3 \
+  'select id, flare_key, attempts, last_error from jobs where status in ("failed","dead");'
+```
