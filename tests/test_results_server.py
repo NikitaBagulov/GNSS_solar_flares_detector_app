@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from results_server import (
+    render_api_page,
     breadcrumb_items,
     file_kind,
     format_size,
@@ -13,6 +14,21 @@ from results_server import (
     render_graph_gallery,
     scan_graph_images,
 )
+
+
+def test_api_page_documents_downloads_and_has_valid_python_example():
+    import ast
+    import html as html_module
+
+    page = render_api_page().decode("utf-8")
+    assert 'href="/api"' in page
+    assert "/api/events" in page
+    assert "/api/event/{path}" in page
+    assert "maps/map_{product}.h5" in page
+    assert "indices/indices_{product}.csv" in page
+    assert "HTTP 404" in page
+    example = page.split('<pre class="api-code"><code>', 1)[1].split("</code></pre>", 1)[0]
+    ast.parse(html_module.unescape(example))
 
 
 def test_format_size_uses_readable_units():

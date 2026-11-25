@@ -709,7 +709,8 @@ def render_directory_html(url_path: str, entries: list[Path]) -> bytes:
 </head>
 <body>
   <div class="app-topbar">
-    <a class="app-brand" href="/">GNSS · Solar Flare</a>
+     <a class="app-brand" href="/">GNSS · Solar Flare</a>
+     <nav aria-label="Main navigation"><a class="button" href="/">Event catalog</a> <a class="button" href="/api">API</a></nav>
     <label class="language-control" for="languageSelect"><span id="languageLabel">Language</span>
       <select id="languageSelect" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select>
     </label>
@@ -834,6 +835,7 @@ def page_shell(title: str, body: str, extra_head: str = "") -> bytes:
 <body>
   <div class="app-topbar">
     <a class="app-brand" href="/">GNSS · Solar Flare</a>
+    <nav aria-label="Main navigation"><a class="button" href="/">Event catalog</a> <a class="button" href="/api">API</a></nav>
     <label class="language-control" for="languageSelect"><span id="languageLabel">Language</span>
       <select id="languageSelect" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select>
     </label>
@@ -845,6 +847,93 @@ def page_shell(title: str, body: str, extra_head: str = "") -> bytes:
 </html>
 """
     return html_doc.encode("utf-8", "surrogateescape")
+
+
+def render_api_page() -> bytes:
+    example = '''import json
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import urlopen
+
+BASE_URL = "http://localhost:8000"  # Replace with your server URL
+OUTPUT = Path("downloads")
+
+def get_json(path):
+    with urlopen(BASE_URL + path, timeout=60) as response:
+        return json.load(response)
+
+events = get_json("/api/events")
+# Optional filter, for example: events = [e for e in events if e["class"] == "X"]
+for event in events:
+    details = get_json("/api/event/" + quote(event["path"], safe="/"))
+    for group, folder, prefix, suffix in (
+        ("indices", "indices", "indices_", ".csv"),
+        ("maps", "maps", "map_", ".h5"),
+        ("derivatives", "indices_derivative", "indices_derivative_", ".csv"),
+    ):
+        for product, available in details.get(group, {}).items():
+            if not available:
+                continue
+            filename = prefix + product + suffix
+            url = BASE_URL + event["url"] + folder + "/" + filename
+            target = OUTPUT / event["path"] / folder / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Stream large HDF5 files instead of loading them into memory.
+            with urlopen(url, timeout=120) as response, target.open("wb") as output:
+                while chunk := response.read(1024 * 1024):
+                    output.write(chunk)
+            print("Downloaded:", target)
+'''
+    body = f"""
+    <header><div><h1>API</h1>
+      <p class="muted">Инструкция по скачиванию данных и пример кода</p></div>
+      <a class="button" href="/">Back to catalog</a></header>
+    <section class="panel">
+      <h2>Как скачать данные</h2>
+      <ol>
+        <li>Используйте адрес этого сайта как базовый URL (без завершающего слеша).</li>
+        <li>Получите список событий: <a href="/api/events"><code>GET /api/events</code></a>.
+          Ответ — JSON-массив; выберите событие по полям <code>date</code>, <code>class</code> или <code>name</code>.</li>
+        <li>Проверьте наличие продуктов в <code>maps</code>, <code>indices</code>,
+          <code>derivatives</code> и <code>sources</code>: значение <code>true</code> означает, что файл доступен.</li>
+        <li>Скачайте файл обычным GET-запросом по ссылке относительно <code>event["url"]</code>.
+          Все пути чувствительны к регистру. Сегменты пути с пробелами нужно URL-кодировать.</li>
+      </ol>
+      <p>Авторизация и API-ключ не требуются. JSON содержит метаданные, а не сами измерения.
+      Файлы отдаются в исходном формате, без преобразования и без упаковки в архив.
+      Несуществующие события и файлы возвращают HTTP 404; проверяйте ошибки сети и HTTP в своём приложении.</p>
+    </section>
+    <h2>Доступные запросы</h2>
+    <div class="table-wrap"><table><thead><tr><th>GET</th><th>Ответ</th></tr></thead><tbody>
+      <tr><td><a href="/api/events">/api/events</a></td><td>Массив событий и признаки готовности продуктов</td></tr>
+      <tr><td><a href="/api/summary">/api/summary</a></td><td>Сводная статистика каталога</td></tr>
+      <tr><td><code>/api/event/{{path}}</code></td><td>Одно событие; path — поле path из списка событий</td></tr>
+    </tbody></table></div>
+    <h2>Пути файлов относительно URL события</h2>
+    <div class="table-wrap"><table><thead><tr><th>Продукт</th><th>Путь</th></tr></thead><tbody>
+      <tr><td>Индексы CSV</td><td><code>indices/indices_{{product}}.csv</code></td></tr>
+      <tr><td>Карты HDF5</td><td><code>maps/map_{{product}}.h5</code></td></tr>
+      <tr><td>Производные индексы CSV</td><td><code>indices_derivative/indices_derivative_{{product}}.csv</code></td></tr>
+      <tr><td>GOES / SOHO CSV</td><td><code>goes_xray/goes_xray.csv</code> / <code>soho_sem/soho_sem.csv</code></td></tr>
+    </tbody></table></div>
+    <p>Продукты: <code>roti</code>, <code>dtec_2_10</code>, <code>dtec_10_20</code>,
+      <code>dtec_20_60</code>. Производные индексы доступны только для dTEC.
+      Исходные GOES/SOHO CSV также могут находиться прямо в папке события:
+      <code>goes_xray.csv</code>, <code>soho_sem.csv</code>. Уточните путь в списке файлов события.</p>
+    <h2>Пример Python: скачать доступные индексы и карты</h2>
+    <p>Python 3.8+, без сторонних библиотек. Замените <code>BASE_URL</code> на адрес сервера,
+      сохраните код в <code>download_data.py</code> и запустите <code>python download_data.py</code>.
+      Пример скачивает продукты всех событий в <code>downloads/</code> с сохранением структуры папок;
+      существующие файлы перезаписываются. Карты могут занимать много места — при необходимости исключите группу maps.</p>
+    <pre class="api-code"><code>{html.escape(example)}</code></pre>
+    """
+    return page_shell("API", body, extra_head="""<style>
+      .api-code { padding: 20px; overflow-x: auto; background: var(--surface);
+        border: 1px solid var(--line); border-radius: 8px; line-height: 1.6; }
+      .panel h2 { margin-top: 0; }
+      .panel li { margin: 10px 0; }
+      @media (max-width: 600px) { .app-topbar { flex-wrap: wrap; gap: 8px; padding: 8px 0; } }
+    </style>""")
 
 
 def render_dashboard(root: Path) -> bytes:
@@ -884,7 +973,7 @@ def render_dashboard(root: Path) -> bytes:
         <p class="page-intro">Browse events and see at a glance which data products are ready.</p>
       </div>
       <nav class="api-links" aria-label="Data endpoints">
-        <a href="/favorites">★ Избранные</a><a href="/api/events">Events JSON</a><a href="/api/summary">Summary JSON</a>
+        <a href="/favorites">★ Избранные</a><a href="/api">API</a><a href="/api/events">Events JSON</a><a href="/api/summary">Summary JSON</a>
       </nav>
     </header>
     <section class="catalog-summary" aria-label="Catalog overview">
@@ -1399,6 +1488,8 @@ class PrettyDirectoryHandler(SimpleHTTPRequestHandler):
                 self.send_error(404)
                 return
             return self._send_bytes(image.read_bytes(), "image/png")
+        if parsed.path in {"/api", "/api/"}:
+            return self._send_bytes(render_api_page())
         if parsed.path.startswith("/api/"):
             return self.handle_api(parsed.path, parse_qs(parsed.query))
 
