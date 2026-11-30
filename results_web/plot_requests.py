@@ -293,7 +293,7 @@ def _relative_flux(measurements: dict) -> dict | None:
 
 def figure_caption(event: Path, request: dict) -> str:
     """Accompanying manuscript caption; kept outside the axes to protect plot space."""
-    from flare_metadata import flare_metadata
+    from .flare_metadata import flare_metadata
 
     request = validate_request(event, request)
     metadata = flare_metadata(event)
@@ -335,8 +335,8 @@ def render_plot(event: Path, request: dict, *, dpi: int = 300) -> bytes:
     from matplotlib.dates import AutoDateLocator
     from matplotlib.lines import Line2D
     import cartopy.crs as ccrs
-    from Plotter import Plotter, CombinedPlotter, PLOT_STYLE, DEFAULT_PARAMS
-    from flare_metadata import flare_metadata, scientific_caption
+    from plotting.Plotter import Plotter, CombinedPlotter, PLOT_STYLE, DEFAULT_PARAMS
+    from .flare_metadata import flare_metadata, scientific_caption
 
     panels = request["panels"]
     simple = request["style"] == "simple"

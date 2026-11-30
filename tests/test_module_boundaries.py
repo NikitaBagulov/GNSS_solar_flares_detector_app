@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pipeline_testkit import RunConfig, make_fixture_modules, run_pipeline_once
+from tests.pipeline_testkit import RunConfig, make_fixture_modules, run_pipeline_once
 
 
 def test_module_boundaries_contracts(tmp_path):

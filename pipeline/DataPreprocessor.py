@@ -7,8 +7,8 @@ import time
 from simurg_core.storage.hdf_query import get_map_chunked
 from simurg_core.storage.hdf_storage import get_sites_attrs
 from simurg_core.storage.hdf_maps import store_maps_time_based
-from flare_utils import build_flare_key, get_flare_window
-from results_layout import event_results_dir, product_file_name
+from .flare_utils import build_flare_key, get_flare_window
+from .results_layout import event_results_dir, product_file_name
 
 from dateutil import tz
 

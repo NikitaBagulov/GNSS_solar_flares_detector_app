@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from results_layout import (
+from pipeline.results_layout import (
     event_results_dir,
     flare_class_group,
     legacy_event_results_dir,

@@ -74,4 +74,3 @@ def get_flare_window(
 
     return start, end
 
-

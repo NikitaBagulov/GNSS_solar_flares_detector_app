@@ -2,7 +2,7 @@ import datetime
 import time
 from urllib.error import ContentTooShortError, HTTPError, URLError
 from urllib.request import urlretrieve
-from DataManager import DataManager
+from .DataManager import DataManager
 from pathlib import Path
 
 SIMURG_PROGRESS_INTERVAL_SECONDS = 10

@@ -8,8 +8,8 @@ from index_functions.day_night_index import compute_day_night_index
 from index_functions.gsflai import compute_gsflai_index
 from index_functions.isfai import compute_isfai_index
 from dateutil import tz
-from map_filters import maybe_filter_roti_points
-from results_layout import event_results_dir, legacy_event_results_dir, product_file_name
+from .map_filters import maybe_filter_roti_points
+from .results_layout import event_results_dir, legacy_event_results_dir, product_file_name
 
 def compute_index(dates, time_key, index_func):
     try:

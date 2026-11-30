@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from dateutil import tz
 
-from PlotDataLoader import PlotDataLoader
+from plotting.PlotDataLoader import PlotDataLoader
 
 
 def test_load_maps_skips_unreadable_hdf5_product(tmp_path):

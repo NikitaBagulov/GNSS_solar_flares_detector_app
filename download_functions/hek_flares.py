@@ -2,7 +2,7 @@ import pandas as pd
 from datetime import datetime, date, timedelta
 import requests
 import os
-from DataManager import DataManager
+from .DataManager import DataManager
 from pathlib import Path
 from sunpy.net import Fido, attrs as a
 from astropy.time import Time

@@ -13,7 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from IndexCalculator import IndexCalculator, retrieve_data  # noqa: E402
+from pipeline.IndexCalculator import IndexCalculator, retrieve_data  # noqa: E402
 from results_server import PRODUCTS, scan_events  # noqa: E402
 
 

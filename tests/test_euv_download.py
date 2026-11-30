@@ -2,7 +2,7 @@ import datetime
 
 import pandas as pd
 
-from DataManager import DataManager
+from download_functions.DataManager import DataManager
 from download_functions import euv
 from download_functions.euv import download_soho_sem
 
@@ -18,8 +18,8 @@ class FakeResponse:
 
 
 def _make_manager(tmp_path, monkeypatch):
-    monkeypatch.setattr("DataManager.atexit.register", lambda *args, **kw: None)
-    monkeypatch.setattr("DataManager.signal.signal", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.atexit.register", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.signal.signal", lambda *args, **kw: None)
     return DataManager(base_download_dir=tmp_path)
 
 

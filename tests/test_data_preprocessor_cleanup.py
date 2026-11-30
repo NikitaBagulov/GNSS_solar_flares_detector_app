@@ -3,8 +3,8 @@ from datetime import date, datetime
 import h5py
 import numpy as np
 
-from DataPreprocessor import DataPreprocessor
-from FlareTracker import FlareTracker
+from pipeline.DataPreprocessor import DataPreprocessor
+from pipeline.FlareTracker import FlareTracker
 
 
 class RecordingTracker:

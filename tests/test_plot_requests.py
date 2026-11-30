@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from plot_requests import SERIES, SIMPLE_COLORS, _flare_window, cleanup_cache, figure_caption, map_epochs, render_plot, validate_request, _map_points
-from flare_metadata import flare_metadata, scientific_caption
+from results_web.plot_requests import SERIES, SIMPLE_COLORS, _flare_window, cleanup_cache, figure_caption, map_epochs, render_plot, validate_request, _map_points
+from results_web.flare_metadata import flare_metadata, scientific_caption
 from results_server import PrettyDirectoryHandler, render_plot_editor_page
 
 
@@ -48,7 +48,7 @@ def test_plot_renders_selected_panels_and_validates_inputs(event):
 
 
 def test_derivative_series_render_and_status(event):
-    from plot_requests import event_series, PRODUCT_UNITS
+    from results_web.plot_requests import event_series, PRODUCT_UNITS
     from results_server import scan_event, render_event_page
 
     before = scan_event(event.parent.parent, event)
@@ -209,7 +209,7 @@ def test_draft_endpoint_uses_real_data_without_storing_plot(event, tmp_path):
 def test_publication_labels_and_focused_flare_window(event, monkeypatch):
     from datetime import datetime
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     (event / "goes_xray.csv").write_text(
         "time,xrsb\n2025-11-11T01:00:00Z,0.001\n2025-11-11T12:00:00Z,0.9\n", encoding="utf-8")
@@ -258,7 +258,7 @@ def test_publication_labels_and_focused_flare_window(event, monkeypatch):
 
 def test_available_goes_and_soho_channels_are_labelled_without_inventing_missing_channels(event, monkeypatch):
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     (event / "goes_xray.csv").write_text(
         "time,xrsa,xrsb\n2025-11-11T01:00:00Z,0.00001,0.0001\n"
@@ -312,7 +312,7 @@ def test_available_goes_and_soho_channels_are_labelled_without_inventing_missing
 @pytest.mark.parametrize("style", ["simple", "plotter"])
 def test_overview_keeps_legends_and_panel_labels_separate(event, monkeypatch, style):
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     monkeypatch.setattr(catalog, "flare_metadata", lambda _: {
         "class": "X5.2", "date": "2025-11-11", "start": "2025-11-11T01:00:00+00:00",
@@ -387,7 +387,7 @@ def test_colorbar_matches_rendered_map_height(event, monkeypatch):
 @pytest.mark.parametrize("style", ["simple", "plotter"])
 def test_map_color_limits_are_fixed_for_roti_and_dtec(event, monkeypatch, style):
     from matplotlib.figure import Figure
-    from Plotter import CombinedPlotter
+    from plotting.Plotter import CombinedPlotter
 
     assert CombinedPlotter._get_product_color_range("roti") == (0, .5)
     assert CombinedPlotter._get_product_color_range("dtec_2_10") == (-.5, .5)
@@ -442,7 +442,7 @@ def test_each_plot_title_is_centered_in_free_and_vertical_layouts(event, monkeyp
 
 def test_plotter_style_marks_flare_and_map_time_and_uses_compact_flux_axes(event, monkeypatch):
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     metadata = {"class": "X5.2", "date": "2025-11-11", "start": "2025-11-11T01:00:00+00:00",
                 "peak": "2025-11-11T01:05:00+00:00", "end": "2025-11-11T01:10:00+00:00",
@@ -470,12 +470,12 @@ def test_plotter_style_marks_flare_and_map_time_and_uses_compact_flux_axes(event
 
 
 def test_flare_caption_uses_catalog_metadata_and_does_not_invent_position(event, tmp_path, monkeypatch):
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "all_flares.csv").write_text(
         "class,start_time,peak_time,end_time,hpc_x,hpc_y\n"
         "X5.2,2025-11-11T01:00:00Z,2025-11-11T01:05:00Z,2025-11-11T01:10:00Z,100,-200\n", encoding="utf-8")
-    monkeypatch.setattr(catalog, "__file__", str(tmp_path / "flare_metadata.py"))
+    monkeypatch.setattr(catalog, "__file__", str(tmp_path / "results_web" / "flare_metadata.py"))
     metadata = flare_metadata(event)
     assert metadata["x"] == 100 and metadata["y"] == -200
     heading, subtitle = scientific_caption(metadata)
@@ -488,7 +488,7 @@ def test_flare_caption_uses_catalog_metadata_and_does_not_invent_position(event,
 
 
 def test_nearby_catalog_class_requires_unique_peak_in_event_maps(event, tmp_path, monkeypatch):
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     data = tmp_path / "data"
     data.mkdir()
@@ -496,7 +496,7 @@ def test_nearby_catalog_class_requires_unique_peak_in_event_maps(event, tmp_path
     path.write_text("fl_goescls,event_starttime,event_peaktime,event_endtime,hpc_x,hpc_y\n"
                     "X5.1,2025-11-11T00:45:00Z,2025-11-11T01:00:00Z,2025-11-11T01:10:00Z,25,-56\n",
                     encoding="utf-8")
-    monkeypatch.setattr(catalog, "__file__", str(tmp_path / "flare_metadata.py"))
+    monkeypatch.setattr(catalog, "__file__", str(tmp_path / "results_web" / "flare_metadata.py"))
     assert catalog.flare_metadata(event)["peak"].startswith("2025-11-11T01:00")
     path.write_text("fl_goescls,event_starttime,event_peaktime,event_endtime,hpc_x,hpc_y\n"
                     "X5.5,2025-11-11T00:45:00Z,2025-11-11T01:00:00Z,2025-11-11T01:10:00Z,25,-56\n",
@@ -537,7 +537,7 @@ def test_map_times_are_exact_dataset_keys_per_product(event):
 def test_one_observation_time_is_used_by_every_map_and_time_series(event, monkeypatch):
     from datetime import datetime
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     first = "2025-11-11 01:00:00.000000"
     second = "2025-11-11 01:10:00.000000"
@@ -590,7 +590,7 @@ def test_one_observation_time_is_used_by_every_map_and_time_series(event, monkey
 
 def test_observation_time_marks_time_series_even_without_map_panels(event, monkeypatch):
     from matplotlib.figure import Figure
-    import flare_metadata as catalog
+    from results_web import flare_metadata as catalog
 
     selected = "2025-11-11 01:00:00.000000"
     monkeypatch.setattr(catalog, "flare_metadata", lambda _: {
@@ -676,7 +676,7 @@ def test_plot_http_create_fetch_delete_and_expiry(event, tmp_path):
 
 
 def test_cache_cleanup_removes_only_expired_png(tmp_path):
-    from plot_requests import TTL_SECONDS
+    from results_web.plot_requests import TTL_SECONDS
 
     old = tmp_path / "old.png"
     recent = tmp_path / "recent.png"

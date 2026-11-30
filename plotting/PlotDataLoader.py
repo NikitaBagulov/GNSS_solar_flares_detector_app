@@ -11,9 +11,9 @@ import matplotlib.image as mpimg
 from datetime import datetime
 from dateutil import tz
 
-from PlotData import PlotData, FlareData
-from flare_utils import build_flare_key, get_flare_window
-from map_filters import maybe_filter_roti_points
+from pipeline.flare_utils import build_flare_key, get_flare_window
+from pipeline.map_filters import maybe_filter_roti_points
+from .PlotData import PlotData, FlareData
 
 _UTC = tz.gettz('UTC')
 SIMURG_MAP_TIME_KEY_FORMAT = '%Y-%m-%d %H:%M:%S.%f'

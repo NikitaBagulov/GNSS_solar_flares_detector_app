@@ -4,7 +4,7 @@ from datetime import datetime
 import h5py
 import numpy as np
 
-from IndexCalculator import IndexCalculator, IndexRegistry, compute_index, retrieve_data
+from pipeline.IndexCalculator import IndexCalculator, IndexRegistry, compute_index, retrieve_data
 
 
 def test_compute_index_returns_nan_when_index_function_raises():

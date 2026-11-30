@@ -6,17 +6,17 @@ from pathlib import Path
 import shutil
 from typing import Dict, List, Optional
 
-from DataManager import DataManager
-from DataPreprocessor import DataPreprocessor
-from FlareTracker import FlareTracker
-from IndexCalculator import IndexCalculator
-from PlotDataLoader import PlotDataLoader
-from Plotter import Plotter, CombinedPlotter
+from download_functions.DataManager import DataManager
+from plotting.PlotDataLoader import PlotDataLoader
+from plotting.Plotter import Plotter, CombinedPlotter
+from .DataPreprocessor import DataPreprocessor
+from .FlareTracker import FlareTracker
+from .IndexCalculator import IndexCalculator
 from download_functions.euv import download_soho_sem
 from download_functions.simurg_hdf import download_simurg_hdf
 from download_functions.xray import download_goes_xray
 from pipeline.run_config import RunConfig
-from results_layout import event_results_dir, publish_file, source_file_name
+from .results_layout import event_results_dir, publish_file, source_file_name
 
 
 PLOT_X_FLARES_FROM = date(2020, 1, 1)

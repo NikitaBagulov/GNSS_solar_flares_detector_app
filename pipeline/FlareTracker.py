@@ -6,8 +6,8 @@ import pandas as pd
 from sunpy.net import Fido, attrs as a
 from astropy.time import Time
 from dateutil import tz
-from DataManager import DataManager
-from flare_utils import build_flare_key
+from download_functions.DataManager import DataManager
+from .flare_utils import build_flare_key
 import os
 
 

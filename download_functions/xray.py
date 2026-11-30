@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional, List, Dict, Any
 import pandas as pd
 from pathlib import Path
-from DataManager import DataManager
+from .DataManager import DataManager
 
 GOES_SATELLITES = {
     8: {"start": "1995-06-01", "end": "2003-06-30"},

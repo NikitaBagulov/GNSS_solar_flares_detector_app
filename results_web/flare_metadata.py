@@ -21,7 +21,7 @@ def flare_metadata(event: Path) -> dict:
         return {"class": "", "date": "", "start": "", "peak": "", "end": "", "x": None, "y": None}
     date, flare_class = match.groups()
     result = {"class": flare_class.upper(), "date": date, "start": "", "peak": "", "end": "", "x": None, "y": None}
-    root = Path(__file__).resolve().parent / "data"
+    root = Path(__file__).resolve().parents[1] / "data"
     candidates = []
     for filename, class_column, start_column, peak_column, end_column in (
         ("all_flares.csv", "class", "start_time", "peak_time", "end_time"),
@@ -48,7 +48,7 @@ def flare_metadata(event: Path) -> dict:
     else:
         # Catalogs can round GOES class differently (X5.1 vs X5.2). Match a
         # single nearby class only when its peak also falls in this event's maps.
-        from plot_requests import map_epochs
+        from .plot_requests import map_epochs
         try:
             stamps = [_utc(key) for keys in map_epochs(event).values() for key in keys]
             stamps = [stamp for stamp in stamps if stamp]
@@ -66,7 +66,7 @@ def flare_metadata(event: Path) -> dict:
     # Only use a candidate if the stored map epochs distinguish its observation window.
     if len(candidates) > 1:
         try:
-            from plot_requests import map_epochs
+            from .plot_requests import map_epochs
             stamps = [_utc(key) for keys in map_epochs(event).values() for key in keys]
             stamps = [stamp for stamp in stamps if stamp]
             if stamps:

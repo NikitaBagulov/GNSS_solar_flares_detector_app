@@ -2,7 +2,7 @@ import multiprocessing
 import importlib.util
 import sys
 from pathlib import Path
-from download_lock import download_directory_lock
+from download_functions.download_lock import download_directory_lock
 
 spec = importlib.util.spec_from_file_location('standalone_queue', Path(__file__).resolve().parents[1] / 'pipeline/queue.py')
 queue_module = importlib.util.module_from_spec(spec)

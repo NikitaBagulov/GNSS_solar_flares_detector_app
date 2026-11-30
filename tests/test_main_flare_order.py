@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import main
+from pipeline import main
 from pipeline.run_config import RunConfig
 from pipeline.runner import PipelineConfig
 

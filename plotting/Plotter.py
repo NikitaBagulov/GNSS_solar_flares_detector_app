@@ -8,7 +8,7 @@ import cartopy.crs as ccrs
 import numpy as np
 import matplotlib.patches as patches
 import math
-from map_filters import filter_roti_time_slice
+from pipeline.map_filters import filter_roti_time_slice
 
 PLOT_STYLE = {
     "ink": "#17243a",

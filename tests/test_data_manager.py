@@ -2,12 +2,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from DataManager import DataManager
+from download_functions.DataManager import DataManager
 
 
 def _make_manager(tmp_path, monkeypatch, **kwargs):
-    monkeypatch.setattr("DataManager.atexit.register", lambda *args, **kw: None)
-    monkeypatch.setattr("DataManager.signal.signal", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.atexit.register", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.signal.signal", lambda *args, **kw: None)
     return DataManager(base_download_dir=tmp_path, **kwargs)
 
 

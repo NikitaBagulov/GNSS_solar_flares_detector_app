@@ -1,4 +1,4 @@
-from cli import parse_args
+from pipeline.cli import parse_args
 
 
 def test_cli_defaults():

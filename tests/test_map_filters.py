@@ -1,6 +1,6 @@
 import numpy as np
 
-from map_filters import empty_like_time_slice, filter_roti_time_slice, maybe_filter_roti_points
+from pipeline.map_filters import empty_like_time_slice, filter_roti_time_slice, maybe_filter_roti_points
 
 
 def test_empty_like_time_slice_preserves_2d_width():

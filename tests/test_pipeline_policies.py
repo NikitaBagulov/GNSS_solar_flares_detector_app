@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pipeline_testkit import apply_data_policy, RunConfig, effective_policy, should_run_module
+from tests.pipeline_testkit import apply_data_policy, RunConfig, effective_policy, should_run_module
 
 
 def _producer(path: Path, value: str):

@@ -255,7 +255,7 @@ def test_plot_studio_tabs_switch_with_mouse_and_keyboard():
 
     if not shutil.which("node"):
         return
-    from plot_editor import editor_content
+    from results_web.plot_editor import editor_content
 
     body, _ = editor_content({"path": "X/event", "name": "event"}, {"sun": "Solar disk"}, {},
                              {"x": None, "y": None, "class": "X1", "start": None, "peak": None, "end": None}, {})
@@ -293,7 +293,7 @@ def test_plot_templates_fit_and_require_available_data():
 
     if not shutil.which("node"):
         return
-    from plot_editor import editor_content
+    from results_web.plot_editor import editor_content
 
     body, _ = editor_content(
         {"path": "X/event", "name": "event"}, {"sun": "Solar disk"}, {},

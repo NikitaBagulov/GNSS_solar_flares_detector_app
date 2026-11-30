@@ -7,7 +7,7 @@ import sys
 import json
 import pandas as pd
 import os
-from download_lock import serialized_download
+from .download_lock import serialized_download
 
 
 class DataManager:

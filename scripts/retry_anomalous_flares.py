@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def main():
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     if Path.cwd().resolve() != root:
         raise SystemExit(f'Run from {root}')
     state = subprocess.run(['systemctl', 'show', 'gnss-worker.service',
@@ -14,9 +14,9 @@ def main():
     if state.returncode or state.stdout.strip() not in {'inactive', 'failed'}:
         raise SystemExit('Stop gnss-worker.service before targeted processing.')
     import pandas as pd
-    import main as application
+    from pipeline import main as application
     import pipeline.runner as runner
-    from download_lock import download_directory_lock
+    from download_functions.download_lock import download_directory_lock
 
     sys.argv = ['retry', '--start_date', '2008-01-01', '--min_flare_class', 'C1.0',
                 '--existing-data-policy', 'validate']

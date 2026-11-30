@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from DataManager import DataManager
+from .DataManager import DataManager
 
 
 LASP_SOHO_SEM_BASE_URL = (

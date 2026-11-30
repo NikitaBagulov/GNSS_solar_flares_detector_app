@@ -1,4 +1,4 @@
-from pipeline_testkit import service_loop
+from tests.pipeline_testkit import service_loop
 
 
 def test_service_loop_runs_exact_cycles_with_mocked_sleep():

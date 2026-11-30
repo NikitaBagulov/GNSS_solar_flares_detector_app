@@ -1,13 +1,13 @@
 import datetime
 
-from DataManager import DataManager
+from download_functions.DataManager import DataManager
 from download_functions import simurg_hdf
 from download_functions.simurg_hdf import _format_bytes, _timeout_from_kwargs, download_simurg_hdf
 
 
 def _make_manager(tmp_path, monkeypatch):
-    monkeypatch.setattr("DataManager.atexit.register", lambda *args, **kw: None)
-    monkeypatch.setattr("DataManager.signal.signal", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.atexit.register", lambda *args, **kw: None)
+    monkeypatch.setattr("download_functions.DataManager.signal.signal", lambda *args, **kw: None)
     return DataManager(base_download_dir=tmp_path)
 
 

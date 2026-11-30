@@ -13,7 +13,7 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
     times = json.dumps(epochs, ensure_ascii=False).replace("<", "\\u003c")
     channel_json = json.dumps(channels, ensure_ascii=False).replace("<", "\\u003c")
     event_path = json.dumps(event["path"], ensure_ascii=False).replace("<", "\\u003c")
-    from flare_metadata import scientific_caption
+    from .flare_metadata import scientific_caption
     heading, subtitle = scientific_caption(metadata, list(series)[:1])
     heading_json = json.dumps(heading, ensure_ascii=False).replace("<", "\\u003c")
     subtitle_json = json.dumps(subtitle, ensure_ascii=False).replace("<", "\\u003c")

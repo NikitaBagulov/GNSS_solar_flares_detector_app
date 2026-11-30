@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from flare_utils import build_flare_key
+from pipeline.flare_utils import build_flare_key
 from pipeline.run_config import RunConfig
 from pipeline.runner import (
     PipelineConfig,

@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from flare_utils import build_flare_key, get_flare_window, normalize_to_utc
+from pipeline.flare_utils import build_flare_key, get_flare_window, normalize_to_utc
 
 
 def test_build_flare_key_includes_sanitized_class():
