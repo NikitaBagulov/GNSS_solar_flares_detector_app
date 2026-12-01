@@ -81,6 +81,9 @@ UI_TRANSLATIONS = {
     "Index": "Индекс",
     "Ready": "Готово",
     "Missing": "Отсутствует",
+    "D/N, GSFLAI and ISFAI": "D/N, GSFLAI и ISFAI",
+    "Index version": "Версия индекса",
+    "Download each index version separately. Missing means its CSV has not been calculated or published for this event.": "Каждую версию можно скачать отдельно. «Отсутствует» означает, что CSV ещё не рассчитан или не опубликован для этой вспышки.",
     "Source measurements": "Исходные измерения",
     "Open results": "Перейти к результатам",
     "Maps and indices": "Карты и индексы",
@@ -1080,6 +1083,21 @@ def render_dashboard(root: Path) -> bytes:
 def render_event_page(root: Path, path: Path) -> bytes:
     event = scan_event(root, path)
     available_series = event_series(path)
+    index_variants = [
+        ("D/N · D/(N + 0.05)", "indices_day_night_ratio", "map_"),
+        *((label, f"indices_versions/{version}", "") for version, label in VERSIONS.items()),
+    ]
+    variant_rows = []
+    for label, folder, prefix in index_variants:
+        cells = []
+        for product in PRODUCTS:
+            relative = f"{folder}/{prefix}{product}.csv"
+            if (path / relative).is_file():
+                cells.append(f'<td><a href="{relative}" aria-label="{html.escape(f"{label} · {product} CSV")}">CSV</a></td>')
+            else:
+                cells.append('<td><span class="badge bad">Missing</span></td>')
+        variant_rows.append(f'<tr><th scope="row">{html.escape(label)}</th>{"".join(cells)}</tr>')
+    product_headers = "".join(f'<th scope="col">{html.escape(product)}</th>' for product in PRODUCTS)
     product_rows = []
     for product in PRODUCTS:
         product_rows.append(
@@ -1151,6 +1169,13 @@ def render_event_page(root: Path, path: Path) -> bytes:
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}
       </nav>
+    </section>
+    <section class="panel processing-panel" id="indexVersions">
+      <div class="section-heading"><div><h2>D/N, GSFLAI and ISFAI</h2>
+        <p class="muted">Download each index version separately. Missing means its CSV has not been calculated or published for this event.</p>
+      </div></div>
+      <div class="table-wrap"><table><thead><tr><th scope="col">Index version</th>{product_headers}</tr></thead>
+        <tbody>{''.join(variant_rows)}</tbody></table></div>
     </section>
     <section class="panel processing-panel">
       <div class="section-heading"><h2>Derivative indices</h2>

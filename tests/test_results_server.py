@@ -146,6 +146,19 @@ def test_render_dashboard_exposes_clear_catalog_filters_and_progress(tmp_path):
     assert "Каталог вспышек" in html
 
 
+def test_event_page_lists_index_versions_with_direct_csv_links(tmp_path):
+    event = tmp_path / "X" / "2017-09-06_X9.3"
+    version_dir = event / "indices_versions" / "isfai_chapman_v2"
+    version_dir.mkdir(parents=True)
+    (version_dir / "roti.csv").write_text("time,value\n2017-09-06T12:02:00Z,1\n", encoding="utf-8")
+    body = render_event_page(tmp_path, event).decode("utf-8")
+    section = body.split('id="indexVersions"', 1)[1].split("</section>", 1)[0]
+    assert 'href="indices_versions/isfai_chapman_v2/roti.csv"' in section
+    assert 'href="indices_versions/gsflai_cos_2sigma_v2/roti.csv"' not in section
+    assert "Modified GSFLAI" in section
+    assert 'class="badge bad"' in section
+
+
 def test_render_event_page_groups_preview_status_and_files(tmp_path):
     event = tmp_path / "X" / "2025-11-11_X5.2"
     for product in ("roti", "dtec_2_10", "dtec_10_20", "dtec_20_60"):
