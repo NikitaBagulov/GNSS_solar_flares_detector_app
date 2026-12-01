@@ -113,7 +113,7 @@ def solar_zenith(lat_deg, lon_deg, timestamp):
 # ISFAI (Xiong et al., 2013)
 # ----------------------------------------
 
-def compute_isfai_index(dates, time_key):
+def compute_archived_isfai_index(dates, time_key):
     if not dates:
         return 0.0
 
@@ -175,4 +175,29 @@ def compute_isfai_index(dates, time_key):
 
     return float(numerator / denominator)
 
+
+def isfai_estimate(mu, values, *, x=None):
+    from .chapman import COS70, chapman
+
+    mu, values = np.asarray(mu, dtype=float), np.asarray(values, dtype=float)
+    mask = (mu >= COS70 - 1e-15) & np.isfinite(mu) & np.isfinite(values)
+    selected = mu[mask]
+    weights = selected if x is None else 1 / chapman(x, selected)
+    denominator = np.sum(weights)
+    value = float(np.sum(values[mask]) / denominator) if denominator > 0 else np.nan
+    return (value if np.isfinite(value) else np.nan), int(mask.sum())
+
+
+def compute_isfai_index(dates, time_key, *, legacy=False, height_km=None,
+                        scale_km=None, diagnostics=False):
+    from .chapman import DEFAULT_HEIGHT_KM, DEFAULT_SCALE_KM, atmosphere_x
+    from .solar_geometry import spatial_observations
+
+    mu, values = spatial_observations(dates, time_key)
+    x = None if legacy else atmosphere_x(
+        DEFAULT_HEIGHT_KM if height_km is None else height_km,
+        DEFAULT_SCALE_KM if scale_km is None else scale_km,
+    )
+    value, count = isfai_estimate(mu, values, x=x)
+    return dict(value=value, n_selected=count, n_input=len(dates)) if diagnostics else value
 

@@ -120,7 +120,7 @@ def solar_zenith(lat_deg, lon_deg, timestamp):
     chi_deg = math.degrees(math.acos(cos_chi))
     return chi_deg, cos_chi
 
-def compute_gsflai_index(dates, time_key):
+def compute_archived_gsflai_index(dates, time_key):
     if len(dates) < 2:
         return 0.0
 
@@ -165,4 +165,53 @@ def compute_gsflai_index(dates, time_key):
     a1 = np.sum((x - x_mean) * (y - y_mean)) / denom
     return float(a1)
 
+
+MIN_SPREAD = 1e-12
+SIGMA_LIMIT = 2.0
+
+
+def fit_spatial(x, y):
+    if len(x) < 2:
+        return np.nan, np.nan
+    centered = x - x.mean()
+    spread = np.sum(centered ** 2)
+    if spread < MIN_SPREAD:
+        return np.nan, np.nan
+    slope = np.sum(centered * (y - y.mean())) / spread
+    return float(slope), float(y.mean() - slope * x.mean())
+
+
+def gsflai_regression(mu, values, *, clip=True, common_region=False):
+    from .chapman import COS70
+
+    mu, values = np.asarray(mu, dtype=float), np.asarray(values, dtype=float)
+    mask = (mu >= COS70 - 1e-15 if common_region else mu > -0.2)
+    mask &= np.isfinite(mu) & np.isfinite(values)
+    x, y = mu[mask], values[mask]
+    a0, b0 = fit_spatial(x, y)
+    result = dict(n_selected=len(x), n_retained=None, rejected_fraction=np.nan,
+                  a0=a0, b0=b0, a1=np.nan, b1=np.nan, sigma_e=np.nan, r2=np.nan)
+    if not np.isfinite(a0):
+        return result
+    residuals = y - (a0 * x + b0)
+    sigma = float(np.std(residuals, ddof=0))
+    tolerance = 16 * np.finfo(float).eps * max(np.max(np.abs(y)), abs(a0), abs(b0))
+    keep = np.abs(residuals) <= SIGMA_LIMIT * sigma + tolerance
+    if not clip or sigma <= tolerance:
+        keep[:] = True
+    x, y = x[keep], y[keep]
+    a1, b1 = fit_spatial(x, y)
+    total = np.sum((y - y.mean()) ** 2) if len(y) else 0
+    r2 = 1 - np.sum((y - (a1 * x + b1)) ** 2) / total if total > 0 else np.nan
+    return dict(result, n_retained=len(x), rejected_fraction=1 - len(x) / len(keep),
+                a1=a1, b1=b1, sigma_e=sigma, r2=r2)
+
+
+def compute_gsflai_index(dates, time_key, *, diagnostics=False, legacy=False,
+                         common_region=False):
+    from .solar_geometry import spatial_observations
+
+    mu, values = spatial_observations(dates, time_key)
+    result = gsflai_regression(mu, values, clip=not legacy, common_region=common_region)
+    return dict(result, n_input=len(dates)) if diagnostics else result["a1"]
 

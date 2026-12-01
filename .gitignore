@@ -182,10 +182,12 @@ cython_debug/
 /data
 /preprocessed_maps
 /results
-/docs
+/docs/*
+!/docs/index_methods_validation/
 /analysis
 /analysis
-/solar_ionosphere_study
+/solar_ionosphere_study/*
+!/solar_ionosphere_study/10_dn_gsflai_isfai/
 /analysis
 /analysis
 /solar_ionosphere_study_derivative

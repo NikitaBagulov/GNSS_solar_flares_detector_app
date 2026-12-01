@@ -4,12 +4,16 @@ from pathlib import Path
 import datetime
 import csv
 import glob
+import os
+from shutil import copy2
 from index_functions.day_night_index import compute_day_night_index
-from index_functions.gsflai import compute_gsflai_index
-from index_functions.isfai import compute_isfai_index
+from index_functions.gsflai import compute_archived_gsflai_index
+from index_functions.isfai import compute_archived_isfai_index
+from index_functions.chapman import DEFAULT_HEIGHT_KM, DEFAULT_SCALE_KM, atmosphere_x
 from dateutil import tz
 from .map_filters import maybe_filter_roti_points
 from .results_layout import event_results_dir, legacy_event_results_dir, product_file_name
+from .versioned_indices import write_versioned_indices
 
 def compute_index(dates, time_key, index_func):
     try:
@@ -55,10 +59,13 @@ class IndexCalculator:
     def __init__(self, base_folder="results", existing_data_policy: str = "validate"):
         self.base_folder = Path(base_folder)
         self.existing_data_policy = existing_data_policy
+        self.height_km = float(os.getenv("GNSS_CHAPMAN_HEIGHT_KM", DEFAULT_HEIGHT_KM))
+        self.scale_km = float(os.getenv("GNSS_CHAPMAN_SCALE_KM", DEFAULT_SCALE_KM))
+        atmosphere_x(self.height_km, self.scale_km)
         self.registry = IndexRegistry()
         self.registry.register("day_night_index", lambda dates, t: compute_index(dates, t, compute_day_night_index))
-        self.registry.register("gsflai_index",   lambda dates, t: compute_index(dates, t, compute_gsflai_index))
-        self.registry.register("isfai_index",    lambda dates, t: compute_index(dates, t, compute_isfai_index))
+        self.registry.register("gsflai_index", lambda dates, t: compute_index(dates, t, compute_archived_gsflai_index))
+        self.registry.register("isfai_index", lambda dates, t: compute_index(dates, t, compute_archived_isfai_index))
         self.available_products = []
 
     def _is_index_file_valid(self, file_path: Path) -> bool:
@@ -163,6 +170,12 @@ class IndexCalculator:
 
         for product_type in products:
             file_path = map_paths[product_type]
+            try:
+                write_versioned_indices(file_path, indices_dir.parent, product_type,
+                                        height_km=self.height_km, scale_km=self.scale_km,
+                                        overwrite=self.existing_data_policy == "overwrite")
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                print(f"Не удалось рассчитать версии из {file_path}: {exc}")
             output_file = indices_dir / product_file_name(
                 "indices",
                 product_type,
@@ -178,7 +191,6 @@ class IndexCalculator:
                     continue
 
                 if self.existing_data_policy == "overwrite":
-                    output_file.unlink(missing_ok=True)
                     print(f"Индексы для {product_type} будут пересозданы (overwrite).")
 
                 if self.existing_data_policy == "validate":
@@ -187,7 +199,6 @@ class IndexCalculator:
                         indices_for_date[product_type] = output_file
                         continue
                     print(f"Индексы для {product_type} невалидны, пересчитываем (validate).")
-                    output_file.unlink(missing_ok=True)
 
             try:
                 data_dict = retrieve_data(file_path)
@@ -204,6 +215,9 @@ class IndexCalculator:
 
             if all_results:
                 fieldnames = ["time"] + list(self.registry.index_functions.keys())
+                if output_file.exists():
+                    backup = output_file.with_name(f"{output_file.name}.{output_file.stat().st_mtime_ns}.bak")
+                    copy2(output_file, backup)
                 with open(output_file, "w", newline="", encoding="utf-8") as f:
                     writer = csv.DictWriter(f, fieldnames=fieldnames)
                     writer.writeheader()

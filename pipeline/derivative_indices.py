@@ -13,15 +13,15 @@ import h5py
 import numpy as np
 
 from index_functions.day_night_index import compute_day_night_index
-from index_functions.gsflai import compute_gsflai_index
-from index_functions.isfai import compute_isfai_index
+from index_functions.gsflai import compute_archived_gsflai_index
+from index_functions.isfai import compute_archived_isfai_index
 
 VERSION = "cell2deg-central30s-v1"
 PRODUCTS = ("dtec_2_10", "dtec_10_20", "dtec_20_60")
 FUNCTIONS = {
     "day_night_index": compute_day_night_index,
-    "gsflai_index": compute_gsflai_index,
-    "isfai_index": compute_isfai_index,
+    "gsflai_index": compute_archived_gsflai_index,
+    "isfai_index": compute_archived_isfai_index,
 }
 FIELDS = ["time", "n_cells", *FUNCTIONS]
 CELL_IDS = np.arange(90 * 180)

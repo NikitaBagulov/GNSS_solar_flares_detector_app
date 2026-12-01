@@ -11,6 +11,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from index_functions.versions import VERSIONS
 
 from .plot_requests import TTL_SECONDS, cleanup_cache, event_channels, event_series, figure_caption, map_epochs, normalize_email, plots_for_email, render_plot, store_plot
 from .plot_editor import editor_content
@@ -319,7 +320,7 @@ def scan_graph_images(root: Path, path: Path) -> list[dict]:
 def is_event_dir(path: Path) -> bool:
     if not path.is_dir():
         return False
-    if path.name in {"maps", "indices", "indices_derivative", "indices_day_night_ratio", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
+    if path.name in {"maps", "indices", "indices_versions", "indices_derivative", "indices_day_night_ratio", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
         return False
     names = {child.name for child in path.iterdir()} if path.exists() else set()
     return bool(names & {"maps", "indices", "graphs", "goes_xray", "soho_sem"})
@@ -387,6 +388,11 @@ def scan_event(root: Path, path: Path) -> dict:
         "sources": source_status,
         "maps": maps,
         "indices": indices,
+        "index_versions": {
+            version: {product: (path / "indices_versions" / version / f"{product}.csv").is_file()
+                      for product in PRODUCTS}
+            for version in VERSIONS
+        },
         "complete": all(complete_checks),
         "preview_url": relative_url(root, preview) if preview else None,
     }
@@ -1140,6 +1146,7 @@ def render_event_page(root: Path, path: Path) -> bytes:
         <span>Open results</span>
         {'<a class="button primary-button" href="maps/">Maps</a>' if (path / 'maps').is_dir() else ''}
         {'<a class="button" href="indices/">Indices</a>' if (path / 'indices').is_dir() else ''}
+        {'<a class="button" href="indices_versions/">Modified GSFLAI / ISFAI CSV</a>' if any((path / "indices_versions").glob("*/*.csv")) else ''}
         {'<a class="button" href="indices_day_night_ratio/">Day/Night ratio CSV</a>' if any((path / "indices_day_night_ratio").glob("map_*.csv")) else ''}
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}

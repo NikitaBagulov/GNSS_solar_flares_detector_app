@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from index_functions.versions import VERSIONS
 
 
 INDEX_COLUMNS = ("day_night_index", "gsflai_index", "isfai_index")
@@ -26,6 +27,10 @@ PLOT_TYPES = ("auto", "line", "points", "bar")
 SIMPLE_COLORS = {"goes": "#111111", "soho": "#006400", "day_night_index": "#333333",
                  "gsflai_index": "#006400", "isfai_index": "#333333"}
 for product in PRODUCTS:
+    for version, label in VERSIONS.items():
+        storage_key = f"{version}/{product}"
+        SERIES[f"{storage_key}:value"] = f"{label} · {product}"
+        PRODUCT_UNITS[storage_key] = PRODUCT_UNITS[product]
     for column in INDEX_COLUMNS:
         SERIES[f"{product}:{column}"] = f"{column.replace('_index', '').upper()} · {product.upper().replace('DTEC', 'dTEC')}"
     SERIES[f"map:{product}"] = f"{product.upper().replace('DTEC', 'dTEC')} map"
@@ -42,6 +47,9 @@ for product in PRODUCTS:
 
 
 def index_csv_path(event: Path, product: str) -> Path:
+    version, separator, name = product.partition("/")
+    if separator and version in VERSIONS and name in PRODUCTS:
+        return event / "indices_versions" / version / f"{name}.csv"
     if product.startswith("ratio_"):
         return event / "indices_day_night_ratio" / f"map_{product.removeprefix('ratio_')}.csv"
     if product.startswith("derivative_"):
@@ -220,10 +228,11 @@ def validate_request(event: Path, request: dict) -> dict:
             "shared_y": request.get("shared_y", False)}
 
 
-def _read_csv_channels(path: Path, columns: tuple[str, ...]):
+def _read_csv_channels(path: Path, columns: tuple[str, ...], *, preserve_gaps=False):
     if path.stat().st_size > MAX_CSV_BYTES:
         raise ValueError("Data file is too large for an interactive plot")
     series = {column: ([], []) for column in columns}
+    present = set()
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         if not reader.fieldnames or columns[-1] not in reader.fieldnames:
@@ -237,12 +246,14 @@ def _read_csv_channels(path: Path, columns: tuple[str, ...]):
             for column in columns:
                 try:
                     value = float(row[column])
-                    if math.isfinite(value):
-                        series[column][0].append(stamp.replace(tzinfo=None))
-                        series[column][1].append(value)
                 except (KeyError, ValueError, TypeError):
-                    continue
-    return {key: pair for key, pair in series.items() if pair[0]}
+                    value = math.nan
+                if math.isfinite(value):
+                    present.add(column)
+                if math.isfinite(value) or preserve_gaps:
+                    series[column][0].append(stamp.replace(tzinfo=None))
+                    series[column][1].append(value if math.isfinite(value) else math.nan)
+    return {key: pair for key, pair in series.items() if key in present}
 
 
 def _read_csv(path: Path, value_column: str):
@@ -478,7 +489,7 @@ def render_plot(event: Path, request: dict, *, dpi: int = 300) -> bytes:
                         product, column = key.split(":", 1)
                         path = index_csv_path(event, product)
                         data_columns = (column,)
-                    measurements = _read_csv_channels(path, data_columns)
+                    measurements = _read_csv_channels(path, data_columns, preserve_gaps=data_columns == ("value",))
                     if data_columns[-1] not in measurements:
                         raise ValueError(f"No usable data for {SERIES[key]}")
                     if window:
@@ -501,6 +512,7 @@ def render_plot(event: Path, request: dict, *, dpi: int = 300) -> bytes:
                     else:
                         ylabel = ("Day/Night ratio (dimensionless)" if column == "day_night_ratio" else
                                   f"Day/night contrast ({PRODUCT_UNITS[product]})" if column == "day_night_index" else
+                                  f"{VERSIONS[product.split('/')[0]]} ({PRODUCT_UNITS[product]})" if column == "value" else
                                   f"{column.removesuffix('_index').upper()} ({PRODUCT_UNITS[product]})")
                     for column_name, (dates, values) in measurements.items():
                         secondary = column_name in ("xrsa", "flux_26_34")

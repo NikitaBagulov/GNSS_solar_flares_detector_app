@@ -85,8 +85,8 @@ def test_julian_day_helpers_agree_on_known_epoch():
 def test_gsflai_index_handles_too_few_or_degenerate_points():
     when = datetime(2025, 3, 20, 12, 0, 0)
 
-    assert compute_gsflai_index([[0.0, 0.0, 1.0]], when) == 0.0
-    assert compute_gsflai_index([[0.0, 0.0, 1.0], [0.0, 0.0, 2.0]], when) == 0.0
+    assert np.isnan(compute_gsflai_index([[0.0, 0.0, 1.0]], when))
+    assert np.isnan(compute_gsflai_index([[0.0, 0.0, 1.0], [0.0, 0.0, 2.0]], when))
 
 
 def test_isfai_index_filters_invalid_points_and_returns_finite_value():
