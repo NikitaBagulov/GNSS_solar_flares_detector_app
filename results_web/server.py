@@ -85,6 +85,7 @@ UI_TRANSLATIONS = {
     "Maps and indices": "Карты и индексы",
     "Maps": "Карты",
     "Indices": "Индексы",
+    "Day/Night ratio CSV": "Day/Night: отношение (CSV)",
     "Graphs": "Графики",
     "Combined plots": "Общие графики",
     "Event files": "Файлы события",
@@ -318,7 +319,7 @@ def scan_graph_images(root: Path, path: Path) -> list[dict]:
 def is_event_dir(path: Path) -> bool:
     if not path.is_dir():
         return False
-    if path.name in {"maps", "indices", "indices_derivative", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
+    if path.name in {"maps", "indices", "indices_derivative", "indices_day_night_ratio", "graphs", "goes_xray", "soho_sem", "combined", *PRODUCTS}:
         return False
     names = {child.name for child in path.iterdir()} if path.exists() else set()
     return bool(names & {"maps", "indices", "graphs", "goes_xray", "soho_sem"})
@@ -1139,6 +1140,7 @@ def render_event_page(root: Path, path: Path) -> bytes:
         <span>Open results</span>
         {'<a class="button primary-button" href="maps/">Maps</a>' if (path / 'maps').is_dir() else ''}
         {'<a class="button" href="indices/">Indices</a>' if (path / 'indices').is_dir() else ''}
+        {'<a class="button" href="indices_day_night_ratio/">Day/Night ratio CSV</a>' if any((path / "indices_day_night_ratio").glob("map_*.csv")) else ''}
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}
       </nav>

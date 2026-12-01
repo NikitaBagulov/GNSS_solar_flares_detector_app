@@ -29,6 +29,10 @@ for product in PRODUCTS:
     for column in INDEX_COLUMNS:
         SERIES[f"{product}:{column}"] = f"{column.replace('_index', '').upper()} · {product.upper().replace('DTEC', 'dTEC')}"
     SERIES[f"map:{product}"] = f"{product.upper().replace('DTEC', 'dTEC')} map"
+    PRODUCT_UNITS[f"ratio_{product}"] = "dimensionless"
+    SERIES[f"ratio_{product}:day_night_ratio"] = (
+        f"Day/Night D/(N + 0.05) · {product.upper().replace('DTEC', 'dTEC')}"
+    )
     if product != "roti":
         PRODUCT_UNITS[f"derivative_{product}"] = "TECu/min"
         for column in INDEX_COLUMNS:
@@ -38,6 +42,8 @@ for product in PRODUCTS:
 
 
 def index_csv_path(event: Path, product: str) -> Path:
+    if product.startswith("ratio_"):
+        return event / "indices_day_night_ratio" / f"map_{product.removeprefix('ratio_')}.csv"
     if product.startswith("derivative_"):
         return event / "indices_derivative" / f"indices_{product}.csv"
     return event / "indices" / f"indices_{product}.csv"
@@ -493,7 +499,8 @@ def render_plot(event: Path, request: dict, *, dpi: int = 300) -> bytes:
                         ylabel = "Flux change (%)" if relative is not None else (
                             "Flux (W m⁻²)" if key == "goes" else "EUV (photons cm⁻² s⁻¹)")
                     else:
-                        ylabel = (f"Day/night contrast ({PRODUCT_UNITS[product]})" if column == "day_night_index" else
+                        ylabel = ("Day/Night ratio (dimensionless)" if column == "day_night_ratio" else
+                                  f"Day/night contrast ({PRODUCT_UNITS[product]})" if column == "day_night_index" else
                                   f"{column.removesuffix('_index').upper()} ({PRODUCT_UNITS[product]})")
                     for column_name, (dates, values) in measurements.items():
                         secondary = column_name in ("xrsa", "flux_26_34")

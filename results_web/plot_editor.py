@@ -365,6 +365,7 @@ def editor_content(event: dict, series: dict[str, str], epochs: dict[str, list[s
                units.textContent = panel.series === 'goes' || panel.series === 'soho' ?
                  (fluxMode.value === 'relative' ? 'Flux change (%)' :
                    panel.series === 'goes' ? 'Flux (W m⁻²)' : 'EUV (photons cm⁻² s⁻¹)') :
+                  column === 'day_night_ratio' ? 'Day/Night ratio (dimensionless)' :
                   `${column === 'day_night_index' ? 'Day/night contrast' : column?.replace('_index', '').toUpperCase()} (${panel.series.startsWith('roti:') || panel.series.startsWith('derivative_') ? 'TECu/min' : 'TECu'})`;
                xLabel.textContent = 'Time (UTC)'; ticks.textContent = previewTicks();
              if (location.start && location.end) {
