@@ -72,10 +72,18 @@ def main():
             sources.append((path, event / "indices_day_night_ratio" / f"{path.stem}.csv"))
     if not sources:
         parser.error("No matching HDF5 maps found")
+    failed = 0
     for source, output in sources:
-        write_ratio(source, output, args.min_abs_night)
-        print(output, flush=True)
+        try:
+            write_ratio(source, output, args.min_abs_night)
+        except (OSError, RuntimeError, KeyError, ValueError, TypeError) as exc:
+            failed += 1
+            print(f"SKIPPED {source}: {exc}", file=sys.stderr, flush=True)
+        else:
+            print(output, flush=True)
+    print(f"Day/Night ratio: {len(sources) - failed} written, {failed} skipped.", flush=True)
+    return int(failed > 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
