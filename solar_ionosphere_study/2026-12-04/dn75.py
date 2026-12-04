@@ -33,6 +33,8 @@ def write_index(path, dest):
             parts = compute_day_night_components(grid, stamp.to_pydatetime(), exclude_terminator_deg=15)
             rows.append((stamp, *(parts[k] for k in ("contrast", "mu_day", "mu_night", "n_day", "n_night"))
                          ) if parts else (stamp, np.nan, np.nan, np.nan, 0, 0))
+    if not rows:
+        raise ValueError("No whole-minute epochs in HDF5 map")
     dest.parent.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame(rows, columns=["time", "value", "day", "night", "n_day", "n_night"])
     with NamedTemporaryFile(dir=dest.parent, suffix=".partial", delete=False) as tmp:
@@ -45,8 +47,8 @@ def write_index(path, dest):
         temp.unlink(missing_ok=True)
 
 
-def relative(event, product):
-    return Path("X") / event / "indices_versions" / VERSION / f"{product}.csv"
+def relative(event, product, letter="X"):
+    return Path(letter) / event / "indices_versions" / VERSION / f"{product}.csv"
 
 
 def compare(root, server, output):
@@ -123,6 +125,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     publish = commands.add_parser("publish")
     publish.add_argument("--results", type=Path, required=True)
+    publish.add_argument("--classes", nargs="+", choices=list("CMX"), default=["X"])
+    publish.add_argument("--resume", action="store_true", help="Skip existing nonempty CSV files")
     compare_cmd = commands.add_parser("compare")
     source = compare_cmd.add_mutually_exclusive_group(required=True)
     source.add_argument("--results", type=Path)
@@ -132,16 +136,30 @@ def main():
     if args.command == "compare":
         compare(args.results, args.server, args.output)
         return
-    paths = sorted((args.results / "X").glob("*/maps/map_*.h5"))
+    paths = sorted({path for letter in args.classes
+                    for path in (args.results / letter).glob("*/maps/map_*.h5")})
     if not paths:
-        parser.error("No X maps under --results")
+        parser.error(f"No maps for {', '.join(args.classes)} under {args.results}")
+    written = skipped = failed = 0
     for path in paths:
         product = path.stem.removeprefix("map_")
         if product in PRODUCTS:
-            dest = args.results / relative(path.parent.parent.name, product)
-            write_index(path, dest)
-            print(dest, flush=True)
+            event = path.parent.parent
+            dest = args.results / relative(event.name, product, event.parent.name)
+            if args.resume and dest.is_file() and dest.stat().st_size > 0:
+                skipped += 1
+                continue
+            try:
+                write_index(path, dest)
+            except (OSError, RuntimeError, KeyError, ValueError, TypeError) as exc:
+                failed += 1
+                print(f"FAILED {path}: {exc}", file=sys.stderr, flush=True)
+            else:
+                written += 1
+                print(dest, flush=True)
+    print(f"D-N 75°: written={written}, existing={skipped}, failed={failed}", flush=True)
+    return int(failed > 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
