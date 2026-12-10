@@ -134,12 +134,15 @@ def sources(roots):
 
 def fit_r2(group, method):
     rows = group[[method, *DRIVERS]].dropna().to_numpy()
+    rows = rows[np.isfinite(rows).all(axis=1)]
     if len(rows) < 5 or not np.ptp(rows[:, 0]):
         return np.nan
     y, x = rows[:, 0], rows[:, 1:]
     if not np.all(x.std(axis=0) > 0):
         return np.nan
-    z = (x - x.mean(axis=0)) / x.std(axis=0)
+    # Fixed reference fluxes, in DRIVERS order (SXR, EUV).
+    z = x / np.array([1e-4, 1e10])
+    z -= z.mean(axis=0)
     x = np.column_stack([np.ones(len(z)), z, z[:, 0] * z[:, 1]])
     beta, _, rank, _ = np.linalg.lstsq(x, y, rcond=None)
     return 1 - np.sum((y - x @ beta)**2) / np.sum((y - y.mean())**2) if rank == 4 else np.nan
