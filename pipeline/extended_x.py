@@ -8,7 +8,7 @@ import json
 import math
 import re
 
-from single_flare_extended import (
+from scripts.single_flare_extended import (
     DataManager, PRODUCTS, STEP, datetime, download_simurg_hdf, get_map_chunked,
     get_sites_attrs, h5py, link_samples, np, os, Path, store_maps_time_based,
     time, timedelta, timezone, utc,
