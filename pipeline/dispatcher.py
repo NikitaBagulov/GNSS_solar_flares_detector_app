@@ -45,6 +45,7 @@ class QueueDispatcher:
         return matched.iloc[0], catalog
 
     def discover(self) -> int:
+        started = time.monotonic()
         LOGGER.info("Refreshing flare catalog from upstream sources")
         result = run_discovery(self.config)
         classes = {}
@@ -53,6 +54,8 @@ class QueueDispatcher:
 
             classes = _flare_classes_by_key(_load_tracker(self.config))
         grouped = {}
+        extended_count = 0
+        last_report = time.monotonic()
         for flare_key in result.flare_keys:
             flare_date = self._flare_date(flare_key)
             if flare_date is not None:
@@ -60,8 +63,16 @@ class QueueDispatcher:
                 if classes.get(flare_key, "").startswith("X"):
                     self.queue.enqueue("extended_x_v1", flare_key=flare_key,
                                        target_date=flare_date.isoformat(), max_attempts=self.max_attempts)
+                    extended_count += 1
+                    now = time.monotonic()
+                    if now - last_report >= 30:
+                        LOGGER.info("Очередь X · обработано %d событий каталога для постановки в очередь",
+                                    extended_count)
+                        last_report = now
         for target_date, flare_keys in grouped.items():
             self.queue.enqueue("download", target_date=target_date, payload={"flare_keys": flare_keys}, max_attempts=self.max_attempts)
+        LOGGER.info("Каталог · %d дат · %d событий X проверено для очереди расширенного расчёта · %.1f с",
+                    len(grouped), extended_count, time.monotonic() - started)
         return len(grouped)
 
     def run(

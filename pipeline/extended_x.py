@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import runpy
 import csv
 import json
+import logging
 import math
 import re
 
@@ -20,13 +21,16 @@ from pipeline.versioned_indices import write_versioned_indices
 PRODUCTS = (*PRODUCTS, "vtec_dt")
 ROOT = Path(__file__).resolve().parents[1]
 FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+LOGGER = logging.getLogger(__name__)
 
 
-def build_indices(stage):
+def build_indices(stage, event):
     calc = IndexCalculator()
     dn75 = runpy.run_path(str(ROOT / "solar_ionosphere_study/2026-12-04/dn75.py"))["write_index"]
     (stage / "indices").mkdir()
     for product in PRODUCTS:
+        started = time.monotonic()
+        LOGGER.info("[%s] Индексы · %s · начало", event, product)
         source = stage / "maps" / f"map_{product}.h5"
         write_versioned_indices(source, stage, product, height_km=calc.height_km, scale_km=calc.scale_km)
         dn75(source, stage / "indices_versions" / "day_night_chi75" / f"{product}.csv")
@@ -38,17 +42,22 @@ def build_indices(stage):
             writer.writeheader()
             for stamp, points in sorted(epochs.items()):
                 writer.writerow(dict(time=stamp, **calc.registry.compute_all([tuple(p) for p in points], stamp)))
+        LOGGER.info("[%s] Индексы · %s · готово: %d минутных эпох за %.1f с",
+                    event, product, len(epochs), time.monotonic()-started)
 
 
 def rebuild(row, out, manager, args):
+    started = time.monotonic()
+    event = out.name
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".rebuild-", dir=out) as directory:
         stage = Path(directory)
-        complete = process(row, stage, manager, args)
+        complete = process(row, stage, manager, args, event=event)
         audit = json.loads((stage / "coverage.json").read_text())
         try:
             if complete:
-                build_indices(stage)
+                build_indices(stage, event)
+                LOGGER.info("[%s] Публикация · замена карт и индексов в %s", event, out)
                 for folder in ("maps", "indices", "indices_versions"):
                     for src in sorted((stage / folder).rglob("*")):
                         if src.is_file():
@@ -59,9 +68,16 @@ def rebuild(row, out, manager, args):
         except Exception as exc:
             complete = False
             audit["errors"].append(f"indices/publication: {exc}")
+            LOGGER.exception("[%s] Ошибка расчёта индексов или публикации", event)
         audit.update(complete=complete, published=complete)
         (stage / "coverage.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
         (stage / "coverage.json").replace(out / "coverage.json")
+        if complete:
+            LOGGER.info("[%s] Публикация · готово за %.1f с", event, time.monotonic()-started)
+        else:
+            LOGGER.warning("[%s] Комплект не завершён · пропуски по продуктам: %s · ошибок: %d · отчёт: %s",
+                           event, {p: len(v) for p, v in audit["missing"].items()},
+                           len(audit["errors"]), out / "coverage.json")
         return complete
 
 
@@ -130,13 +146,15 @@ def rate_maps(paths, first, last, fallback, audit):
     return {t: np.array(rows, dtype=DTYPE) for t, rows in result.items()}
 
 
-def retry(action, attempts):
+def retry(action, attempts, *, label):
     for i in range(attempts):
         try:
             return action()
-        except Exception:
+        except Exception as exc:
             if i + 1 == attempts:
                 raise
+            LOGGER.warning("%s · попытка %d/%d не удалась: %s · повтор через %d с",
+                           label, i+1, attempts, exc, 2**i)
             time.sleep(2**i)
 
 
@@ -146,7 +164,7 @@ def days(first, last):
         first += timedelta(days=1)
 
 
-def process(row, out, manager, args):
+def process(row, out, manager, args, *, event):
     start, end = utc(row["start_time"]), utc(row["end_time"])
     if end < start:
         raise ValueError("End precedes start")
@@ -156,21 +174,29 @@ def process(row, out, manager, args):
     audit = dict(start=first.isoformat(), end=last.isoformat(), errors=[], missing={},
                  tec_geometry=dict(slant=0, vertical=0, unlabelled=0))
     times = [first + timedelta(seconds=k) for k in range(0, int((last-first).total_seconds())+1, STEP)]
+    LOGGER.info("[%s] Окно UTC · %s — %s · %d эпох с шагом %d с", event, first, last, len(times), STEP)
     paths = {}
     for day in days((first-timedelta(seconds=STEP)).date(), last.date()):
         try:
-            paths[day] = retry(lambda: download_simurg_hdf(day, manager), args.attempts)
+            LOGGER.info("[%s] SIMuRG · %s · поиск в кэше или загрузка", event, day)
+            paths[day] = retry(lambda: download_simurg_hdf(day, manager), args.attempts,
+                               label=f"[{event}] SIMuRG {day}")
+            LOGGER.info("[%s] SIMuRG · %s · файл готов: %s", event, day, paths[day])
         except Exception as exc:
             audit["errors"].append(f"{day}: {exc}")
+            LOGGER.error("[%s] SIMuRG · %s · файл недоступен: %s", event, day, exc)
     maps = out / "maps"
     maps.mkdir(exist_ok=True)
     for product in PRODUCTS:
+        started = last_log = time.monotonic()
+        LOGGER.info("[%s] Карты · %s · начало", event, product)
         target = maps / f"map_{product}.h5"
         temp = target.with_suffix(".part")
         temp.unlink(missing_ok=True)
         stored = set()
 
         def write(chunk):
+            nonlocal last_log
             valid = {t: a[np.isfinite(a["vals"])] for t, a in chunk.items() if t.strftime(FORMAT) in expected}
             valid = {t: a for t, a in valid.items() if len(a) and t.strftime(FORMAT) not in stored}
             if valid:
@@ -178,6 +204,10 @@ def process(row, out, manager, args):
                                        else ("TECU/min" if product == "roti" else "TECU")},
                                       valid, str(temp), lock=False)
                 stored.update(t.strftime(FORMAT) for t in valid)
+            now = time.monotonic()
+            if now-last_log >= 30:
+                LOGGER.info("[%s] Карты · %s · записано %d/%d эпох", event, product, len(stored), len(expected))
+                last_log = now
 
         expected = {t.strftime(FORMAT) for t in times}
         try:
@@ -192,7 +222,7 @@ def process(row, out, manager, args):
                             chunk = retry(lambda: next(get_map_chunked(get_sites_attrs(path), block, file_path=path,
                                                                        product_types=(product,), chunk=120,
                                                                        roti_type="mapping_function")),
-                                          args.attempts)
+                                          args.attempts, label=f"[{event}] Карты {product} {block[0]}")
                             write(chunk)
                         except Exception as exc:
                             audit["errors"].append(f"{product}/{block[0]}: {exc}")
@@ -203,6 +233,9 @@ def process(row, out, manager, args):
         finally:
             temp.unlink(missing_ok=True)
         audit["missing"][product] = sorted(expected-stored)
+        LOGGER.log(logging.INFO if stored == expected else logging.WARNING,
+                   "[%s] Карты · %s · записано %d/%d эпох за %.1f с",
+                   event, product, len(stored), len(expected), time.monotonic()-started)
     audit["complete"] = not any(audit["missing"].values()) and not audit["errors"]
     (out / "coverage.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
     return audit["complete"]
