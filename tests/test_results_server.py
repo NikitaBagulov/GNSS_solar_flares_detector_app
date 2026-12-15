@@ -146,17 +146,34 @@ def test_render_dashboard_exposes_clear_catalog_filters_and_progress(tmp_path):
     assert "Каталог вспышек" in html
 
 
-def test_event_page_lists_index_versions_with_direct_csv_links(tmp_path):
+def test_separate_viewer_embeds_maps_indices_and_radiation(tmp_path):
+    import json
+    import re
+
+    import h5py
+    import numpy as np
+
+    from results_web.server import render_event_viewer
+
     event = tmp_path / "X" / "2017-09-06_X9.3"
     version_dir = event / "indices_versions" / "isfai_chapman_v2"
     version_dir.mkdir(parents=True)
-    (version_dir / "roti.csv").write_text("time,value\n2017-09-06T12:02:00Z,1\n", encoding="utf-8")
-    body = render_event_page(tmp_path, event).decode("utf-8")
-    section = body.split('id="indexVersions"', 1)[1].split("</section>", 1)[0]
-    assert 'href="indices_versions/isfai_chapman_v2/roti.csv"' in section
-    assert 'href="indices_versions/gsflai_cos_2sigma_v2/roti.csv"' not in section
-    assert ">GSFLAI</th>" in section
-    assert 'class="badge bad"' in section
+    (version_dir / "vtec_dt.csv").write_text("time,value\n2017-09-06T12:02:00Z,1\n", encoding="utf-8")
+    (event / "goes_xray.csv").write_text("time,xrsb\n2017-09-06T12:02:00Z,0.2\n", encoding="utf-8")
+    (event / "soho_sem").mkdir()
+    (event / "soho_sem" / "soho_sem.csv").write_text("time,flux_26_34\n2017-09-06T12:02:00Z,2\n", encoding="utf-8")
+    (event / "maps").mkdir()
+    with h5py.File(event / "maps/map_vtec_dt.h5", "w") as file:
+        group = file.create_group("data")
+        group["2017-09-06 12:02:00.000000"] = np.array([(10, 20, -1)], dtype=[(k, "f8") for k in ("lat", "lon", "vals")])
+    body = render_event_viewer(tmp_path, event).decode("utf-8")
+    initial = json.loads(re.search(r'id="h5-initial">(.*?)</script>', body)[1])
+    series = json.loads(re.search(r'id="viewer-series">(.*?)</script>', body)[1])
+    assert initial["product"] == "vtec_dt"
+    assert initial["points"] == [[10, 20, -1]]
+    assert series["indices"]["vtec_dt"][0][:3] == ["ISFAI", "TECU/мин", "indices_versions/isfai_chapman_v2/vtec_dt.csv"]
+    assert [row[0].split(" · ")[0] for row in series["radiation"]] == ["GOES XRS-B", "SOHO/SEM"]
+    assert "Загрузка" not in body
 
 
 def test_render_event_page_groups_preview_status_and_files(tmp_path):
@@ -181,7 +198,8 @@ def test_render_event_page_groups_preview_status_and_files(tmp_path):
     assert "Processing status" in html
     assert "Source measurements" in html
     assert 'href="/editor/X/2025-11-11_X5.2"' not in html
-    assert 'id="h5-view" data-url="/api/map-view/X/2025-11-11_X5.2"' in html
+    assert 'href="/viewer/X/2025-11-11_X5.2" target="_blank" rel="noopener"' in html
+    assert 'id="h5-view"' not in html
     assert 'id="plotPanels"' not in html
     assert 'href="maps/"' in html
     assert 'href="indices/"' not in html

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import html
 import json
+import math
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -1081,6 +1083,65 @@ def render_dashboard(root: Path) -> bytes:
 
 
 MAP_VIEW_PRODUCTS = (*PRODUCTS, "vtec", "vtec_dt")
+MAP_READ_ERRORS = (OSError, KeyError, ValueError, TypeError, ImportError, RuntimeError)
+VIEW_INDICES = (
+    ("D−N", "indices/indices_{product}.csv", "day_night_index"),
+    ("GSFLAI", "indices_versions/gsflai_cos_2sigma_v2/{product}.csv", "value"),
+    ("ISFAI", "indices_versions/isfai_chapman_v2/{product}.csv", "value"),
+)
+
+
+def viewer_json(data) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+
+
+def viewer_file(event: Path, relative: str) -> Path:
+    source = (event / relative).resolve()
+    if event not in source.parents or not source.is_file():
+        raise FileNotFoundError(relative)
+    return source
+
+
+def viewer_timestamp(text: str) -> int:
+    stamp = datetime.fromisoformat(text.strip())
+    return round((stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp() * 1000)
+
+
+def viewer_series(event, relative, columns, bounds=None):
+    try:
+        path = viewer_file(event, relative)
+        if path.stat().st_size > 20 * 1024 * 1024:
+            return {}
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames:
+                return {}
+            time_column = "time" if "time" in reader.fieldnames else reader.fieldnames[0]
+            result = {key: {} for key in columns if key in reader.fieldnames}
+            for row in reader:
+                try:
+                    stamp = viewer_timestamp(row[time_column] or "")
+                except (KeyError, ValueError, OverflowError, OSError):
+                    continue
+                if bounds and not bounds[0] <= stamp <= bounds[1]:
+                    continue
+                for key, points in result.items():
+                    try:
+                        value = float(row[key])
+                    except (ValueError, TypeError):
+                        value = math.nan
+                    points[stamp] = value if math.isfinite(value) else None
+        series = {}
+        for key, values in result.items():
+            points = sorted(values.items())
+            if not any(value is not None for _, value in points):
+                continue
+            stride = max(1, (len(points) + 3999) // 4000)
+            sampled = points[::stride]
+            series[key] = sampled if sampled[-1] == points[-1] else [*sampled, points[-1]]
+        return series
+    except (OSError, ValueError, csv.Error):
+        return {}
 
 
 def map_view_data(path: Path, epoch: str | None):
@@ -1111,17 +1172,15 @@ def _is_map_epoch(key):
         return False
 
 
-def render_map_view(root: Path, event: Path) -> str:
-    products = [p for p in MAP_VIEW_PRODUCTS if (event / "maps" / f"map_{p}.h5").is_file()]
+def render_map_view(root: Path, event: Path, products: list[str], initial: dict, event_url: str) -> str:
     if not products:
-        return ""
-    options = "".join(f'<option value="{p}">{p}</option>' for p in products)
+        return '<section class="panel"><h2>Карты HDF5</h2><p>Нет доступных карт.</p></section>'
+    options = "".join(f'<option value="{p}"{" selected" if p == initial.get("product") else ""}>{p}</option>' for p in products)
     endpoint = html.escape("/api/map-view/" + quote(event.relative_to(root).as_posix()), quote=True)
     return f"""
-    <section class="panel processing-panel" id="h5-view" data-url="{endpoint}">
+    <section class="panel processing-panel" id="h5-view" data-url="{endpoint}" data-event-url="{event_url}">
       <h2>Просмотр карт HDF5</h2>
       <label>Продукт <select id="h5-product">{options}</select></label>
-      <button type="button" id="h5-open">Открыть карту</button>
       <label>Эпоха UTC <select id="h5-epoch" disabled></select></label>
       <button type="button" id="h5-prev" disabled aria-label="Предыдущая эпоха">←</button>
       <button type="button" id="h5-next" disabled aria-label="Следующая эпоха">→</button>
@@ -1130,6 +1189,7 @@ def render_map_view(root: Path, event: Path) -> str:
       <canvas id="h5-canvas" width="1000" height="530" style="width:100%;height:auto" hidden
               aria-label="Карта долгот и широт"></canvas>
     </section>
+    <script type="application/json" id="h5-initial">{viewer_json(initial)}</script>
     """ + r"""
     <script>
     (() => {
@@ -1138,14 +1198,21 @@ def render_map_view(root: Path, event: Path) -> str:
       const ctx = canvas.getContext('2d');
       const units = {roti:'TECU/мин', vtec_dt:'TECU/мин'};
       let request;
-      function href() { $('download').href = 'maps/map_' + product.value + '.h5'; }
+      function href() { $('download').href = $('view').dataset.eventUrl + 'maps/map_' + product.value + '.h5'; }
+      function setEpochs(epochs, selected) {
+        epoch.replaceChildren(...epochs.map(t => new Option(t, t)));
+        epoch.value = selected;
+      }
+      function controls() {
+        epoch.disabled = !epoch.options.length;
+        $('prev').disabled = epoch.selectedIndex <= 0;
+        $('next').disabled = epoch.selectedIndex < 0 || epoch.selectedIndex >= epoch.options.length - 1;
+      }
       async function load(list) {
         request?.abort();
         const current = request = new AbortController();
-        canvas.hidden = true;
         if (list) { epoch.replaceChildren(); }
         epoch.disabled = $('prev').disabled = $('next').disabled = true;
-        $('status').textContent = 'Загрузка…';
         const query = new URLSearchParams({product: product.value});
         if (!list) query.set('epoch', epoch.value);
         try {
@@ -1155,19 +1222,17 @@ def render_map_view(root: Path, event: Path) -> str:
           if (!response.ok) throw Error(data.error || 'Карта недоступна');
           if (list) {
             if (!data.epochs.length) throw Error('Нет доступных эпох');
-            epoch.replaceChildren(...data.epochs.map(t => new Option(t, t)));
-            epoch.selectedIndex = Math.floor(data.epochs.length / 2);
+            setEpochs(data.epochs, data.epochs[Math.floor(data.epochs.length / 2)]);
             return load(false);
           }
           draw(data);
         } catch (error) {
-          if (current === request) $('status').textContent = error.message;
-        } finally {
-          if (current === request && epoch.options.length) {
-            epoch.disabled = false;
-            $('prev').disabled = epoch.selectedIndex <= 0;
-            $('next').disabled = epoch.selectedIndex >= epoch.options.length - 1;
+          if (current === request) {
+            canvas.hidden = true;
+            $('status').textContent = error.message;
           }
+        } finally {
+          if (current === request) controls();
         }
       }
       function draw(data) {
@@ -1203,39 +1268,154 @@ def render_map_view(root: Path, event: Path) -> str:
           ' из ' + data.total + ' · цвета ограничены 98-м перцентилем';
       }
       href();
-      $('open').onclick = () => load(true);
       product.onchange = () => { href(); load(true); };
       epoch.onchange = () => load(false);
       $('prev').onclick = () => { epoch.selectedIndex--; load(false); };
       $('next').onclick = () => { epoch.selectedIndex++; load(false); };
+      const initial = JSON.parse(document.getElementById('h5-initial').textContent);
+      if (initial.epochs) {
+        setEpochs(initial.epochs, initial.epoch);
+        controls();
+        try { draw(initial); } catch (error) { $('status').textContent = error.message; }
+      } else {
+        $('status').textContent = 'Нет доступной эпохи для просмотра.';
+      }
     })();
     </script>
     """
 
 
+def render_event_viewer(root: Path, event: Path) -> bytes:
+    event_url = "/" + quote(event.relative_to(root).as_posix()) + "/"
+    products = [p for p in MAP_VIEW_PRODUCTS if (event / "maps" / f"map_{p}.h5").is_file()]
+    initial = {}
+    for product in products:
+        try:
+            path = viewer_file(event, f"maps/map_{product}.h5")
+            epochs = map_view_data(path, None)["epochs"]
+            if epochs:
+                epoch = epochs[len(epochs) // 2]
+                initial = dict(product=product, epochs=epochs, epoch=epoch, **map_view_data(path, epoch))
+                break
+        except MAP_READ_ERRORS:
+            continue
+    bounds = None
+    if initial:
+        bounds = tuple(viewer_timestamp(t) for t in (initial["epochs"][0], initial["epochs"][-1]))
+        if bounds[0] == bounds[1]:
+            bounds = None
+    indices = {}
+    for product in MAP_VIEW_PRODUCTS:
+        for label, pattern, column in VIEW_INDICES:
+            relative = pattern.format(product=product)
+            series = viewer_series(event, relative, (column,)).get(column)
+            if series:
+                unit = "TECU/мин" if product in ("roti", "vtec_dt") else "TECU"
+                indices.setdefault(product, []).append([label, unit, relative, series])
+    if bounds is None:
+        all_series = [entry[3] for entries in indices.values() for entry in entries]
+        if all_series:
+            bounds = (min(s[0][0] for s in all_series), max(s[-1][0] for s in all_series))
+            if bounds[0] == bounds[1]:
+                bounds = None
+    radiation = []
+    for folder, channels, unit in (
+        ("goes_xray", {"xrsa": "GOES XRS-A · 0,05–0,4 нм", "xrsb": "GOES XRS-B · 0,1–0,8 нм"}, "Вт/м²"),
+        ("soho_sem", {"flux_26_34": "SOHO/SEM · 26–34 нм", "flux_01_50": "SOHO/SEM · 0,1–50 нм"}, "фотон/(см²·с)"),
+    ):
+        for relative in (f"{folder}/{folder}.csv", f"{folder}.csv"):
+            series = viewer_series(event, relative, channels, bounds)
+            if series:
+                radiation.extend([label, unit, relative, series[key]] for key, label in channels.items() if key in series)
+                break
+    options = "".join(f'<option value="{p}"{" selected" if p == initial.get("product") else ""}>{p}</option>' for p in indices)
+    body = f"""
+    <header><a href="{event_url}">← Страница вспышки</a><h1>{html.escape(event.name)} · Просмотр данных</h1></header>
+    <div class="viewer-layout">
+      {render_map_view(root, event, products, initial, event_url)}
+      <section class="panel">
+        <h2>Ионосферные индексы</h2>
+        {'<label>Продукт <select id="viewer-index-product">' + options + '</select></label>' if options else ''}
+        <div id="viewer-indices"></div>
+      </section>
+    </div>
+    <section class="panel"><h2>Солнечное излучение</h2><div class="viewer-solar" id="viewer-radiation"></div></section>
+    <script type="application/json" id="viewer-series">{viewer_json(dict(indices=indices, radiation=radiation, eventUrl=event_url))}</script>
+    """ + r"""
+    <script>
+    (() => {
+      const data = JSON.parse(document.getElementById('viewer-series').textContent);
+      const product = document.getElementById('viewer-index-product');
+      const utc = t => new Date(t).toISOString().slice(11,19);
+      function charts(container, entries, empty) {
+        container.replaceChildren();
+        if (!entries.length) { container.textContent = empty; return; }
+        for (const [label, unit, file, points] of entries) {
+          const article = document.createElement('article');
+          const title = document.createElement('h3');
+          title.textContent = label;
+          const link = document.createElement('a');
+          link.href = data.eventUrl + file; link.textContent = 'CSV';
+          title.append(' ', link); article.append(title);
+          const canvas = document.createElement('canvas');
+          canvas.width = 760; canvas.height = 160;
+          canvas.setAttribute('aria-label', label + ' · ' + unit);
+          article.append(canvas); container.append(article);
+          const ctx = canvas.getContext('2d');
+          const valid = points.filter(p => p[1] !== null).map(p => p[1]);
+          const lo = Math.min(...valid), hi = Math.max(...valid);
+          const t0 = points[0][0], t1 = points.at(-1)[0];
+          const x = t => t0 === t1 ? 410 : 76 + 664*(t-t0)/(t1-t0);
+          const y = v => lo === hi ? 72 : 123 - 94*(v-lo)/(hi-lo);
+          ctx.fillStyle = '#fff'; ctx.fillRect(0,0,760,160);
+          ctx.font = '13px sans-serif'; ctx.fillStyle = '#475569';
+          ctx.fillText(unit, 6, 16);
+          ctx.fillText(hi.toPrecision(4), 6, 33);
+          if (hi !== lo) ctx.fillText(lo.toPrecision(4), 6, 126);
+          ctx.fillText(utc(t0) + ' UTC', 76, 148);
+          if (t0 !== t1) { ctx.textAlign = 'right'; ctx.fillText(utc(t1) + ' UTC', 740, 148); }
+          ctx.strokeStyle = '#e2e8f0'; ctx.strokeRect(76,29,664,94);
+          ctx.strokeStyle = ctx.fillStyle = '#165d98'; ctx.lineWidth = 2;
+          let previous = null;
+          for (const [t,v] of points) {
+            if (v === null) { previous = null; continue; }
+            if (previous) {
+              ctx.beginPath(); ctx.moveTo(...previous); ctx.lineTo(x(t),y(v)); ctx.stroke();
+            } else {
+              ctx.fillRect(x(t)-1.5,y(v)-1.5,3,3);
+            }
+            previous = [x(t),y(v)];
+          }
+        }
+      }
+      const showIndices = () => charts(document.getElementById('viewer-indices'),
+        data.indices[product?.value] || [], 'Нет доступных рядов индексов.');
+      if (product) product.onchange = showIndices;
+      document.getElementById('h5-product')?.addEventListener('change', event => {
+        if (product && data.indices[event.target.value]) { product.value = event.target.value; showIndices(); }
+      });
+      showIndices();
+      charts(document.getElementById('viewer-radiation'), data.radiation, 'Нет доступных рядов GOES/SEM.');
+    })();
+    </script>
+    """
+    return page_shell(f"{event.name} · Просмотр данных", body, """
+    <style>
+      main { width:min(1500px, calc(100vw - 32px)); }
+      .viewer-layout { display:grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap:16px; }
+      .viewer-solar { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:14px; }
+      .viewer-layout canvas, .viewer-solar canvas { width:100%; height:auto; }
+      .viewer-layout > section { min-width:0; }
+      #viewer-indices h3, .viewer-solar h3 { margin:.6em 0 .1em; }
+      #viewer-indices h3 a, .viewer-solar h3 a { font-size:.8em; margin-left:.6em; }
+      @media(max-width:850px) { .viewer-layout { grid-template-columns:1fr; } }
+    </style>
+    """)
+
+
 def render_event_page(root: Path, path: Path) -> bytes:
     event = scan_event(root, path)
-    index_variants = [
-        ("D−N", "indices", "indices_", "day_night_index"),
-        ("GSFLAI", "indices_versions/gsflai_cos_2sigma_v2", "", "value"),
-        ("ISFAI", "indices_versions/isfai_chapman_v2", "", "value"),
-    ]
-    variant_rows = []
-    viewer_products = (*PRODUCTS, *(p for p in ("vtec", "vtec_dt") if any(
-        (path / folder / f"{prefix}{p}.csv").is_file()
-        for _, folder, prefix, _ in index_variants
-    )))
-    for label, folder, prefix, column in index_variants:
-        cells = []
-        for product in viewer_products:
-            relative = f"{folder}/{prefix}{product}.csv"
-            if (path / relative).is_file():
-                title = html.escape(f"{label} · {product}")
-                cells.append(f'<td><button type="button" data-index-csv="{relative}" data-column="{column}" data-title="{title}">График</button> <a href="{relative}">CSV</a></td>')
-            else:
-                cells.append('<td><span class="badge bad">Missing</span></td>')
-        variant_rows.append(f'<tr><th scope="row">{html.escape(label)}</th>{"".join(cells)}</tr>')
-    product_headers = "".join(f'<th scope="col">{html.escape(product)}</th>' for product in viewer_products)
+    viewer_url = "/viewer/" + quote(path.relative_to(root).as_posix())
     product_rows = []
     for product in PRODUCTS:
         product_rows.append(
@@ -1297,76 +1477,11 @@ def render_event_page(root: Path, path: Path) -> bytes:
       <div class="table-wrap"><table><thead><tr><th>Product</th><th>Map</th><th>Index</th></tr></thead><tbody>{''.join(product_rows)}</tbody></table></div>
       <nav class="result-actions" aria-label="Open results">
         <span>Open results</span>
+        <a class="button primary-button" href="{viewer_url}" target="_blank" rel="noopener">Карты, индексы и излучение ↗</a>
         {'<a class="button primary-button" href="maps/">Maps</a>' if (path / 'maps').is_dir() else ''}
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}
       </nav>
-    </section>
-    {render_map_view(root, path)}
-    <section class="panel processing-panel" id="indexVersions">
-      <div class="section-heading"><div><h2>D−N, GSFLAI и ISFAI</h2>
-        <p class="muted">График строится в браузере из готового CSV.</p>
-      </div></div>
-      <div class="table-wrap"><table><thead><tr><th scope="col">Index version</th>{product_headers}</tr></thead>
-        <tbody>{''.join(variant_rows)}</tbody></table></div>
-      <p id="indexPlotStatus" role="status"></p>
-      <canvas id="indexPlot" width="1000" height="320" style="width:100%;height:auto" hidden></canvas>
-      <script>
-      (() => {{
-        const status = document.getElementById('indexPlotStatus');
-        const canvas = document.getElementById('indexPlot');
-        const ctx = canvas.getContext('2d');
-        let sequence = 0;
-        document.querySelectorAll('[data-index-csv]').forEach(button => button.onclick = async () => {{
-          const current = ++sequence;
-          canvas.hidden = true;
-          status.textContent = 'Загрузка…';
-          try {{
-            const response = await fetch(button.dataset.indexCsv);
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const rows = (await response.text()).trim().split(/\\r?\\n/).map(line => line.split(','));
-            if (current !== sequence) return;
-            const header = rows.shift();
-            const t = header.indexOf('time'), v = header.indexOf(button.dataset.column);
-            if (t < 0 || v < 0) throw new Error('нужная колонка отсутствует');
-            const points = rows.map(row => {{
-              const time = (row[t] || '').trim().replace(' ', 'T');
-              return [Date.parse(/(?:Z|[+-]\\d{{2}}:?\\d{{2}})$/i.test(time) ? time : time + 'Z'),
-                      row[v]?.trim() ? Number(row[v]) : NaN];
-            }})
-              .filter(([time]) => Number.isFinite(time)).sort((a,b) => a[0]-b[0]);
-            const valid = points.filter(p => Number.isFinite(p[1]));
-            if (!valid.length) throw new Error('нет числовых значений');
-            const values = valid.map(p => p[1]);
-            const lo = Math.min(...values), hi = Math.max(...values);
-            const first = points[0][0], last = points.at(-1)[0];
-            ctx.clearRect(0,0,1000,320);
-            ctx.fillStyle = '#475569'; ctx.font = '15px sans-serif';
-            ctx.fillText(hi.toPrecision(4), 5, 24);
-            ctx.fillText(lo.toPrecision(4), 5, 278);
-            ctx.fillText(new Date(first).toISOString().slice(11,19) + ' UTC', 88, 307);
-            ctx.fillText(new Date(last).toISOString().slice(11,19) + ' UTC', 875, 307);
-            ctx.beginPath(); ctx.strokeStyle = '#175a91'; ctx.lineWidth = 2;
-            let started = false;
-            for (const [time, value] of points) {{
-              if (!Number.isFinite(value)) {{ started = false; continue; }}
-              const x = 88 + 887 * (time-first)/(last-first || 1);
-              const y = hi === lo ? 150 : 278 - 254 * (value-lo)/(hi-lo);
-              if (started) ctx.lineTo(x,y); else ctx.moveTo(x,y);
-              started = true;
-            }}
-            ctx.stroke();
-            if (valid.length === 1) {{
-              ctx.beginPath(); ctx.arc(88, 150, 3, 0, 2 * Math.PI); ctx.fill();
-            }}
-            canvas.hidden = false;
-            status.textContent = button.dataset.title;
-          }} catch (error) {{
-            if (current === sequence) status.textContent = 'Не удалось построить график: ' + error.message;
-          }}
-        }});
-      }})();
-      </script>
     </section>
     <details class="files-disclosure">
       <summary>Browse files <span class="muted">({len(entries)} items)</span></summary>
@@ -1634,6 +1749,13 @@ class PrettyDirectoryHandler(SimpleHTTPRequestHandler):
             return self._send_bytes(Path(__file__).with_name("favorites.html").read_bytes())
         if parsed.path in {"", "/"}:
             return self._send_bytes(render_dashboard(root))
+
+        if parsed.path.startswith("/viewer/"):
+            event = self._safe_path_from_url(parsed.path.removeprefix("/viewer/"))
+            if event is None or event == root or not is_event_dir(event):
+                self.send_error(404)
+                return
+            return self._send_bytes(render_event_viewer(root, event))
 
         if parsed.path.startswith("/editor/"):
             rel = unquote(parsed.path.removeprefix("/editor/")).strip("/")
