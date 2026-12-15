@@ -1080,24 +1080,162 @@ def render_dashboard(root: Path) -> bytes:
     return page_shell("Event catalog · GNSS Solar Flare Detector", body, extra_head=extra_head)
 
 
+MAP_VIEW_PRODUCTS = (*PRODUCTS, "vtec", "vtec_dt")
+
+
+def map_view_data(path: Path, epoch: str | None):
+    import h5py
+    import numpy as np
+
+    with h5py.File(path, "r") as file:
+        group = file["data"]
+        if epoch is None:
+            return {"epochs": sorted(key for key in group if _is_map_epoch(key))}
+        if not _is_map_epoch(epoch) or epoch not in group:
+            raise ValueError("Эпоха не найдена")
+        dataset = group[epoch]
+        if dataset.ndim != 1 or not {"lat", "lon", "vals"}.issubset(dataset.dtype.names or ()):
+            raise ValueError("Неизвестный формат карты")
+        stride = max(1, (len(dataset) + 39999) // 40000)
+        rows = dataset.fields(["lat", "lon", "vals"])[::stride]
+        points = np.column_stack([rows[k] for k in ("lat", "lon", "vals")])
+        points = points[np.isfinite(points).all(axis=1) & (np.abs(points[:, 0]) <= 90)]
+        return {"points": points.tolist(), "total": len(dataset), "stride": stride}
+
+
+def _is_map_epoch(key):
+    try:
+        datetime.fromisoformat(key)
+        return "/" not in key
+    except ValueError:
+        return False
+
+
+def render_map_view(root: Path, event: Path) -> str:
+    products = [p for p in MAP_VIEW_PRODUCTS if (event / "maps" / f"map_{p}.h5").is_file()]
+    if not products:
+        return ""
+    options = "".join(f'<option value="{p}">{p}</option>' for p in products)
+    endpoint = html.escape("/api/map-view/" + quote(event.relative_to(root).as_posix()), quote=True)
+    return f"""
+    <section class="panel processing-panel" id="h5-view" data-url="{endpoint}">
+      <h2>Просмотр карт HDF5</h2>
+      <label>Продукт <select id="h5-product">{options}</select></label>
+      <button type="button" id="h5-open">Открыть карту</button>
+      <label>Эпоха UTC <select id="h5-epoch" disabled></select></label>
+      <button type="button" id="h5-prev" disabled aria-label="Предыдущая эпоха">←</button>
+      <button type="button" id="h5-next" disabled aria-label="Следующая эпоха">→</button>
+      <a id="h5-download" download>Скачать HDF5</a>
+      <p id="h5-status" role="status"></p>
+      <canvas id="h5-canvas" width="1000" height="530" style="width:100%;height:auto" hidden
+              aria-label="Карта долгот и широт"></canvas>
+    </section>
+    """ + r"""
+    <script>
+    (() => {
+      const $ = id => document.getElementById('h5-' + id);
+      const product = $('product'), epoch = $('epoch'), canvas = $('canvas');
+      const ctx = canvas.getContext('2d');
+      const units = {roti:'TECU/мин', vtec_dt:'TECU/мин'};
+      let request;
+      function href() { $('download').href = 'maps/map_' + product.value + '.h5'; }
+      async function load(list) {
+        request?.abort();
+        const current = request = new AbortController();
+        canvas.hidden = true;
+        if (list) { epoch.replaceChildren(); }
+        epoch.disabled = $('prev').disabled = $('next').disabled = true;
+        $('status').textContent = 'Загрузка…';
+        const query = new URLSearchParams({product: product.value});
+        if (!list) query.set('epoch', epoch.value);
+        try {
+          const response = await fetch($('view').dataset.url + '?' + query, {signal: current.signal});
+          const data = await response.json();
+          if (current !== request) return;
+          if (!response.ok) throw Error(data.error || 'Карта недоступна');
+          if (list) {
+            if (!data.epochs.length) throw Error('Нет доступных эпох');
+            epoch.replaceChildren(...data.epochs.map(t => new Option(t, t)));
+            epoch.selectedIndex = Math.floor(data.epochs.length / 2);
+            return load(false);
+          }
+          draw(data);
+        } catch (error) {
+          if (current === request) $('status').textContent = error.message;
+        } finally {
+          if (current === request && epoch.options.length) {
+            epoch.disabled = false;
+            $('prev').disabled = epoch.selectedIndex <= 0;
+            $('next').disabled = epoch.selectedIndex >= epoch.options.length - 1;
+          }
+        }
+      }
+      function draw(data) {
+        const points = data.points;
+        if (!points.length) throw Error('Нет конечных значений');
+        const signed = !['roti','vtec'].includes(product.value);
+        const values = points.map(p => signed ? Math.abs(p[2]) : p[2]).sort((a,b) => a-b);
+        const max = values[Math.floor(.98 * (values.length-1))] || 1, min = signed ? -max : 0;
+        const color = x => 'hsl(' + (240 * (1 - Math.max(0, Math.min(1, x)))) + ' 80% 47%)';
+        const xx = lon => 55 + (lon + 180) * 2.5;
+        const yy = lat => 35 + (90 - lat) * 2.25;
+        ctx.fillStyle = '#fff'; ctx.fillRect(0,0,1000,530);
+        ctx.font = '14px sans-serif'; ctx.textAlign = 'center';
+        for (let lon=-180; lon<=180; lon+=60) {
+          ctx.fillStyle='#ddd'; ctx.fillRect(xx(lon),35,1,405);
+          ctx.fillStyle='#333'; ctx.fillText(lon+'°',xx(lon),460);
+        }
+        for (let lat=-90; lat<=90; lat+=30) {
+          ctx.fillStyle='#ddd'; ctx.fillRect(55,yy(lat),900,1);
+          ctx.fillStyle='#333'; ctx.fillText(lat+'°',29,yy(lat)+4);
+        }
+        for (const [lat, lon, v] of points) {
+          ctx.fillStyle=color((v-min)/(max-min));
+          ctx.fillRect(xx(((lon+180)%360+360)%360-180),yy(lat),2.5,2.5);
+        }
+        for (let i=0;i<300;i++) { ctx.fillStyle=color(i/299); ctx.fillRect(355+i,480,1,14); }
+        ctx.fillStyle='#333';
+        ctx.fillText(min.toPrecision(3),345,515);
+        ctx.fillText(units[product.value] || 'TECU',505,515);
+        ctx.fillText(max.toPrecision(3),665,515);
+        canvas.hidden=false;
+        $('status').textContent = epoch.value + ' UTC · точек показано: ' + points.length +
+          ' из ' + data.total + ' · цвета ограничены 98-м перцентилем';
+      }
+      href();
+      $('open').onclick = () => load(true);
+      product.onchange = () => { href(); load(true); };
+      epoch.onchange = () => load(false);
+      $('prev').onclick = () => { epoch.selectedIndex--; load(false); };
+      $('next').onclick = () => { epoch.selectedIndex++; load(false); };
+    })();
+    </script>
+    """
+
+
 def render_event_page(root: Path, path: Path) -> bytes:
     event = scan_event(root, path)
-    available_series = event_series(path)
     index_variants = [
-        ("D/N · D/(N + 0.05)", "indices_day_night_ratio", "map_"),
-        *((label, f"indices_versions/{version}", "") for version, label in VERSIONS.items()),
+        ("D−N", "indices", "indices_", "day_night_index"),
+        ("GSFLAI", "indices_versions/gsflai_cos_2sigma_v2", "", "value"),
+        ("ISFAI", "indices_versions/isfai_chapman_v2", "", "value"),
     ]
     variant_rows = []
-    for label, folder, prefix in index_variants:
+    viewer_products = (*PRODUCTS, *(p for p in ("vtec", "vtec_dt") if any(
+        (path / folder / f"{prefix}{p}.csv").is_file()
+        for _, folder, prefix, _ in index_variants
+    )))
+    for label, folder, prefix, column in index_variants:
         cells = []
-        for product in PRODUCTS:
+        for product in viewer_products:
             relative = f"{folder}/{prefix}{product}.csv"
             if (path / relative).is_file():
-                cells.append(f'<td><a href="{relative}" aria-label="{html.escape(f"{label} · {product} CSV")}">CSV</a></td>')
+                title = html.escape(f"{label} · {product}")
+                cells.append(f'<td><button type="button" data-index-csv="{relative}" data-column="{column}" data-title="{title}">График</button> <a href="{relative}">CSV</a></td>')
             else:
                 cells.append('<td><span class="badge bad">Missing</span></td>')
         variant_rows.append(f'<tr><th scope="row">{html.escape(label)}</th>{"".join(cells)}</tr>')
-    product_headers = "".join(f'<th scope="col">{html.escape(product)}</th>' for product in PRODUCTS)
+    product_headers = "".join(f'<th scope="col">{html.escape(product)}</th>' for product in viewer_products)
     product_rows = []
     for product in PRODUCTS:
         product_rows.append(
@@ -1119,7 +1257,9 @@ def render_event_page(root: Path, path: Path) -> bytes:
         source_rows.append(
             f'<div class="source-status"><span>{label}</span><span class="badge {"ok" if available else "bad"}">{"Ready" if available else "Missing"}</span></div>'
         )
-    entries = [path / name for name in os.listdir(path)]
+    entries = [path / name for name in os.listdir(path)
+               if name not in {"indices", "indices_versions", "indices_derivative", "indices_day_night_ratio"}
+               and not name.startswith(".")]
     directory_html = render_directory_html("/" + path.relative_to(root).as_posix() + "/", entries).decode("utf-8")
     files_table = directory_html.split('<div class="table-wrap">', 1)[1].split("</div>", 1)[0]
     complete_label = "Fully processed" if event["complete"] else "Needs attention"
@@ -1152,39 +1292,81 @@ def render_event_page(root: Path, path: Path) -> bytes:
         {''.join(source_rows)}
       </aside>
     </div>
-    <section class="panel plot-editor" id="plotEditor">
-      <div class="section-heading"><div><h2>Create a plot</h2><p class="muted">Plots are generated on request and available for three days.</p></div>
-        {f'<a class="button primary-button" href="/editor/{quote(event["path"], safe="/")}" target="_blank" rel="noopener">Open plot studio</a>' if available_series else ''}</div>
-      {'<p>No data series available for this event.</p>' if not available_series else ''}
-    </section>
     <section class="panel processing-panel">
       <div class="section-heading"><div><h2>Processing status</h2><p class="muted">Availability of each calculated product.</p></div></div>
       <div class="table-wrap"><table><thead><tr><th>Product</th><th>Map</th><th>Index</th></tr></thead><tbody>{''.join(product_rows)}</tbody></table></div>
       <nav class="result-actions" aria-label="Open results">
         <span>Open results</span>
         {'<a class="button primary-button" href="maps/">Maps</a>' if (path / 'maps').is_dir() else ''}
-        {'<a class="button" href="indices/">Indices</a>' if (path / 'indices').is_dir() else ''}
-        {'<a class="button" href="indices_versions/">Modified GSFLAI / ISFAI CSV</a>' if any((path / "indices_versions").glob("*/*.csv")) else ''}
-        {'<a class="button" href="indices_day_night_ratio/">Day/Night ratio CSV</a>' if any((path / "indices_day_night_ratio").glob("map_*.csv")) else ''}
         {'<a class="button" href="graphs/">Graphs</a>' if (path / 'graphs').is_dir() else ''}
         {'<a class="button" href="graphs/combined/">Combined plots</a>' if (path / 'graphs' / 'combined').is_dir() else ''}
       </nav>
     </section>
+    {render_map_view(root, path)}
     <section class="panel processing-panel" id="indexVersions">
-      <div class="section-heading"><div><h2>D/N, GSFLAI and ISFAI</h2>
-        <p class="muted">Download each index version separately. Missing means its CSV has not been calculated or published for this event.</p>
+      <div class="section-heading"><div><h2>D−N, GSFLAI и ISFAI</h2>
+        <p class="muted">График строится в браузере из готового CSV.</p>
       </div></div>
       <div class="table-wrap"><table><thead><tr><th scope="col">Index version</th>{product_headers}</tr></thead>
         <tbody>{''.join(variant_rows)}</tbody></table></div>
-    </section>
-    <section class="panel processing-panel">
-      <div class="section-heading"><h2>Derivative indices</h2>
-        <span class="badge {'ok' if event['derivatives_ready'] == event['derivatives_total'] else 'warn'}">{event['derivatives_ready']}/{event['derivatives_total']}</span></div>
-      <p class="muted">Fixed 2° cells; field derivative, not individual GNSS tracks. Units: TECu/min. ROTI excluded.</p>
-      <div class="table-wrap"><table><thead><tr><th>Product</th><th>Index</th></tr></thead><tbody>
-        {''.join(f'<tr><td>{product}</td><td><span class="badge {"ok" if ready else "bad"}">{"Ready" if ready else "Missing"}</span></td></tr>' for product, ready in event['derivatives'].items())}
-      </tbody></table></div>
-      {'<a class="button" href="indices_derivative/">Derivative indices</a>' if (path / 'indices_derivative').is_dir() else ''}
+      <p id="indexPlotStatus" role="status"></p>
+      <canvas id="indexPlot" width="1000" height="320" style="width:100%;height:auto" hidden></canvas>
+      <script>
+      (() => {{
+        const status = document.getElementById('indexPlotStatus');
+        const canvas = document.getElementById('indexPlot');
+        const ctx = canvas.getContext('2d');
+        let sequence = 0;
+        document.querySelectorAll('[data-index-csv]').forEach(button => button.onclick = async () => {{
+          const current = ++sequence;
+          canvas.hidden = true;
+          status.textContent = 'Загрузка…';
+          try {{
+            const response = await fetch(button.dataset.indexCsv);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const rows = (await response.text()).trim().split(/\\r?\\n/).map(line => line.split(','));
+            if (current !== sequence) return;
+            const header = rows.shift();
+            const t = header.indexOf('time'), v = header.indexOf(button.dataset.column);
+            if (t < 0 || v < 0) throw new Error('нужная колонка отсутствует');
+            const points = rows.map(row => {{
+              const time = (row[t] || '').trim().replace(' ', 'T');
+              return [Date.parse(/(?:Z|[+-]\\d{{2}}:?\\d{{2}})$/i.test(time) ? time : time + 'Z'),
+                      row[v]?.trim() ? Number(row[v]) : NaN];
+            }})
+              .filter(([time]) => Number.isFinite(time)).sort((a,b) => a[0]-b[0]);
+            const valid = points.filter(p => Number.isFinite(p[1]));
+            if (!valid.length) throw new Error('нет числовых значений');
+            const values = valid.map(p => p[1]);
+            const lo = Math.min(...values), hi = Math.max(...values);
+            const first = points[0][0], last = points.at(-1)[0];
+            ctx.clearRect(0,0,1000,320);
+            ctx.fillStyle = '#475569'; ctx.font = '15px sans-serif';
+            ctx.fillText(hi.toPrecision(4), 5, 24);
+            ctx.fillText(lo.toPrecision(4), 5, 278);
+            ctx.fillText(new Date(first).toISOString().slice(11,19) + ' UTC', 88, 307);
+            ctx.fillText(new Date(last).toISOString().slice(11,19) + ' UTC', 875, 307);
+            ctx.beginPath(); ctx.strokeStyle = '#175a91'; ctx.lineWidth = 2;
+            let started = false;
+            for (const [time, value] of points) {{
+              if (!Number.isFinite(value)) {{ started = false; continue; }}
+              const x = 88 + 887 * (time-first)/(last-first || 1);
+              const y = hi === lo ? 150 : 278 - 254 * (value-lo)/(hi-lo);
+              if (started) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+              started = true;
+            }}
+            ctx.stroke();
+            if (valid.length === 1) {{
+              ctx.beginPath(); ctx.arc(88, 150, 3, 0, 2 * Math.PI); ctx.fill();
+            }}
+            canvas.hidden = false;
+            status.textContent = button.dataset.title;
+          }} catch (error) {{
+            if (current === sequence) status.textContent = 'Не удалось построить график: ' + error.message;
+          }}
+        }});
+      }})();
+      </script>
     </section>
     <details class="files-disclosure">
       <summary>Browse files <span class="muted">({len(entries)} items)</span></summary>
@@ -1533,6 +1715,25 @@ class PrettyDirectoryHandler(SimpleHTTPRequestHandler):
 
     def handle_api(self, path: str, query: dict[str, list[str]]):
         root = self._root_dir()
+        if path.startswith("/api/map-view/"):
+            product = query.get("product", [""])[0]
+            epoch = query.get("epoch", [None])[0]
+            try:
+                event = self._safe_path_from_url(path.removeprefix("/api/map-view/"))
+                if event is None or event == root or product not in MAP_VIEW_PRODUCTS:
+                    raise ValueError("Неизвестное событие или продукт")
+                source = (event / "maps" / f"map_{product}.h5").resolve()
+                if root not in source.parents or not source.is_file():
+                    raise ValueError("Файл карты не найден")
+                return self._send_json(map_view_data(source, epoch))
+            except (OSError, KeyError, ValueError, TypeError, ImportError, RuntimeError):
+                payload = json.dumps({"error": "Карта или эпоха недоступна"}, ensure_ascii=False).encode()
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return None
         events = scan_events(root)
         if path == "/api/summary":
             return self._send_json(build_summary(events))

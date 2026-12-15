@@ -155,7 +155,7 @@ def test_event_page_lists_index_versions_with_direct_csv_links(tmp_path):
     section = body.split('id="indexVersions"', 1)[1].split("</section>", 1)[0]
     assert 'href="indices_versions/isfai_chapman_v2/roti.csv"' in section
     assert 'href="indices_versions/gsflai_cos_2sigma_v2/roti.csv"' not in section
-    assert "Modified GSFLAI" in section
+    assert ">GSFLAI</th>" in section
     assert 'class="badge bad"' in section
 
 
@@ -180,17 +180,36 @@ def test_render_event_page_groups_preview_status_and_files(tmp_path):
     assert "Event details" in html
     assert "Processing status" in html
     assert "Source measurements" in html
-    assert "Create a plot" in html
-    assert 'href="/editor/X/2025-11-11_X5.2"' in html
-    assert 'target="_blank"' in html
+    assert 'href="/editor/X/2025-11-11_X5.2"' not in html
+    assert 'id="h5-view" data-url="/api/map-view/X/2025-11-11_X5.2"' in html
     assert 'id="plotPanels"' not in html
     assert 'href="maps/"' in html
-    assert 'href="indices/"' in html
+    assert 'href="indices/"' not in html
     assert "Combined plots" in html
     assert "Browse files" in html
     assert 'id="languageSelect"' in html
     assert "Карты" in html
     assert "Русский" in html
+
+
+def test_h5_view_data_selects_one_epoch(tmp_path):
+    import h5py
+    import numpy as np
+    import pytest
+
+    from results_web.server import map_view_data
+
+    path = tmp_path / "map_vtec_dt.h5"
+    epoch = "2017-09-06 12:02:30.000000"
+    dtype = [(name, "f8") for name in ("lat", "lon", "vals")]
+    with h5py.File(path, "w") as file:
+        group = file.create_group("data")
+        group[epoch] = np.array([(10, 20, -1), (12, 20, np.nan)], dtype=dtype)
+        group["metadata"] = 0
+    assert map_view_data(path, None) == {"epochs": [epoch]}
+    assert map_view_data(path, epoch) == {"points": [[10, 20, -1]], "total": 2, "stride": 1}
+    with pytest.raises(ValueError):
+        map_view_data(path, "metadata")
 
 
 def test_plot_studio_is_separate_page_with_draggable_canvas(tmp_path):
